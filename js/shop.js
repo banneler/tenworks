@@ -11,6 +11,7 @@ import {
     hideGlobalLoader,
     showToast
 } from './shared_constants.js';
+import { projectNeedsClientSummary } from './client-summary.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -82,30 +83,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         return 0;
     }
 
-    // A portal update is a saved client summary. Ignore a timestamp that predates the
-    // project (the column default from when the field was added, e.g. Feb 22).
-    function portalUpdatedAt(project) {
-        if (!String(project?.client_summary || '').trim()) return null;
-        const stamp = project.client_summary_updated_at;
-        if (!stamp) return null;
-        const updated = dayjs(stamp);
-        if (!updated.isValid()) return null;
-        if (project.created_at) {
-            const created = dayjs(project.created_at);
-            if (created.isValid() && updated.isBefore(created.subtract(1, 'day'))) return null;
-        }
-        return updated;
-    }
-
     function renderMetrics() {
         const activeProjects = state.projects.filter(p => p.status !== 'Completed');
         const overdueProjects = activeProjects.filter(p => p.end_date && dayjs(p.end_date).isBefore(dayjs(), 'day'));
         
-        const oneWeekAgo = dayjs().subtract(7, 'day');
-        const staleProjects = activeProjects.filter(p => {
-            const updated = portalUpdatedAt(p);
-            return !updated || updated.isBefore(oneWeekAgo);
-        });
+        const staleProjects = activeProjects.filter(projectNeedsClientSummary);
 
         document.getElementById('metric-active-projects').textContent = activeProjects.length;
         document.getElementById('metric-overdue').textContent = overdueProjects.length;
@@ -171,7 +153,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 prodTasksList.appendChild(item);
             });
         } else {
-            prodTasksList.innerHTML = '<p class="my-tasks-empty text-sm" style="color: var(--text-medium); padding: 1rem;">No shop tasks assigned for today.</p>';
+            prodTasksList.innerHTML = '<div class="empty-state"><strong>Shop is clear today</strong><p>No tasks are assigned for today.</p></div>';
         }
     }
 
@@ -205,7 +187,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 ptoList.appendChild(item);
             });
         } else {
-            ptoList.innerHTML = '<p class="my-tasks-empty text-sm" style="color: var(--text-medium); padding: 1rem;">No upcoming time off scheduled.</p>';
+            ptoList.innerHTML = '<div class="empty-state"><strong>No time off on the books</strong><p>Upcoming PTO will show up here.</p></div>';
         }
     }
 
@@ -235,7 +217,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 overdueList.appendChild(item);
             });
         } else {
-            overdueList.innerHTML = '<p class="my-tasks-empty text-sm" style="color: var(--text-medium); padding: 1rem;">No overdue projects.</p>';
+            overdueList.innerHTML = '<div class="empty-state"><strong>Nothing overdue</strong><p>Active projects are still inside their end dates.</p></div>';
         }
     }
 
@@ -243,31 +225,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!staleList) return;
         staleList.innerHTML = "";
 
-        const oneWeekAgo = dayjs().subtract(7, 'day');
         const staleProjects = state.projects
-            .filter(p => {
-                if (p.status === 'Completed') return false;
-                const updated = portalUpdatedAt(p);
-                return !updated || updated.isBefore(oneWeekAgo);
-            })
-            .sort((a, b) => {
-                const dateA = portalUpdatedAt(a);
-                const dateB = portalUpdatedAt(b);
-                return (dateA ? dateA.valueOf() : 0) - (dateB ? dateB.valueOf() : 0);
-            });
+            .filter(projectNeedsClientSummary)
+            .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 
         if (staleProjects.length > 0) {
             staleProjects.forEach(project => {
-                const updated = portalUpdatedAt(project);
-                const lastUpdated = updated ? updated.format('MMM D') : 'Never';
-                
                 const item = document.createElement("div");
                 item.className = `task-item`;
                 item.innerHTML = `
-                    <div class="task-due" style="color: var(--warning-yellow);">${lastUpdated}</div>
+                    <div class="task-due" style="color: var(--warning-yellow);">Missing</div>
                     <div class="task-content">
                         <div class="task-linked"><a href="projects.html?id=${project.id}" class="contact-name-link">${project.name}</a></div>
-                        <div class="task-description">Needs client summary update</div>
+                        <div class="task-description">Needs a client summary</div>
                     </div>
                     <div class="task-actions">
                         <a href="projects.html?id=${project.id}" class="btn-secondary btn-icon-only" title="Update Project"><i class="fa-solid fa-pen"></i></a>
@@ -276,7 +246,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 staleList.appendChild(item);
             });
         } else {
-            staleList.innerHTML = '<p class="my-tasks-empty text-sm" style="color: var(--text-medium); padding: 1rem;">All active projects have recent updates.</p>';
+            staleList.innerHTML = '<div class="empty-state"><strong>Client summaries are in good shape</strong><p>Every active project has one for the status page.</p></div>';
         }
     }
 

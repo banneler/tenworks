@@ -146,7 +146,7 @@ function renderList() {
             <div class="people-card-title">${esc(person.name)} ${person.active === false ? '<span class="people-inactive">Inactive</span>' : ''}</div>
             <div class="people-card-meta">${esc(person.role || 'Crew')} · ${esc(primaryTradeName(person.id) || 'No trade')} · Cost ${formatRate(person.cost_rate)}</div>
         </button>
-    `).join('') || '<p class="people-note">No one matches.</p>';
+    `).join('') || peopleListEmpty();
     list.querySelectorAll('.people-card').forEach(button => {
         button.addEventListener('click', () => {
             state.creating = false;
@@ -155,6 +155,16 @@ function renderList() {
             renderDrawer();
         });
     });
+}
+
+function peopleListEmpty() {
+    const query = document.getElementById('people-search').value.trim();
+    const tradeId = document.getElementById('people-trade-filter').value;
+    const showInactive = document.getElementById('people-show-inactive').checked;
+    if (!query && !tradeId && !showInactive && state.talent.length === 0) {
+        return '<div class="empty-state"><strong>No crew yet</strong><p>Add a person to track their trade, skills, and cost rate.</p></div>';
+    }
+    return '<div class="empty-state"><strong>No one matches</strong><p>Try another name or trade, or show inactive crew.</p></div>';
 }
 
 function formatRate(value) {
@@ -380,7 +390,7 @@ function renderTrades() {
                 <button type="button" class="btn-primary save-trade">Save trade</button>
             </div>` : ''}
         </div>
-    `).join('') || '<p class="people-note">No trades yet.</p>';
+    `).join('') || '<div class="empty-state"><strong>No trades yet</strong><p>Trades set the default bill rate and cost rate for the crew.</p></div>';
     list.querySelectorAll('.save-trade').forEach(button => {
         button.addEventListener('click', async () => {
             const card = button.closest('.people-card');

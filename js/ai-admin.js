@@ -21,26 +21,26 @@ document.addEventListener("DOMContentLoaded", async () => {
         { 
             id: 'get-daily-briefing', 
             name: 'Command Center', 
-            demoPersona: "A high-performance Sales Director focused on momentum and revenue.", 
-            demoVoice: "Encouraging, high-energy, and Nebraska-friendly.", 
-            demoInstructions: "Start with 'Howdy, Partner!'. Use bullet points for the Top 5 priorities.", 
-            technicalPrompt: "This engine acts as a strategic filter for your CRM. It is hardcoded to ingest a massive payload of raw data—including pending tasks, active deals, Cognito news alerts, and contact engagement logs." 
+            demoPersona: "A shop lead focused on jobs in the building, bids due, and the crew's week.", 
+            demoVoice: "Direct, upbeat, and specific to the work on the floor.", 
+            demoInstructions: "Open with the jobs that need a decision today. Use short bullets.", 
+            technicalPrompt: "This engine filters the shop's day: open tasks, active deals, Cognito signals, and recent contact notes." 
         },
         { 
             id: 'get-account-briefing', 
             name: 'Account Recon', 
-            demoPersona: "A relentless Enterprise Account Strategist specializing in the Nebraska market.", 
-            demoVoice: "Consultative, data-driven, and objective.", 
-            demoInstructions: "Flag accounts hitting $35M revenue or 75+ employee thresholds. Identify cross-sell gaps.", 
-            technicalPrompt: "This engine acts as a 'Strategic Intelligence Officer.' It is technically unique because it is granted access to live Google Search tools to find information outside of the CRM."
+            demoPersona: "An estimator who knows which architects and builders in Wichita are drawing metal.", 
+            demoVoice: "Consultative and concrete.", 
+            demoInstructions: "Look for new buildings, renovations, and stair, screen, or canopy packages.", 
+            technicalPrompt: "This engine reads the account and can search for public project news outside the CRM."
         },
         { 
             id: 'get-gemini-suggestion', 
             name: 'Cognito Suggestion', 
-            demoPersona: "A consultative telecom advisor who values the prospect's time.", 
-            demoVoice: "Professional, concise, and non-robotic.", 
-            demoInstructions: "Reference news alerts naturally. Focus on insights rather than just asking for a meeting.", 
-            technicalPrompt: "This engine is the 'Lead Cultivator' for the Cognito system. It maps real-time firmographic alerts to GPC’s product portfolio." 
+            demoPersona: "A Ten Works project developer in Wichita who values the architect's time.", 
+            demoVoice: "Professional, concise, and specific about the metal.", 
+            demoInstructions: "Reference the news naturally. Offer help on a stair, screen, railing, or other architectural metal scope.", 
+            technicalPrompt: "This engine drafts Cognito outreach for Ten Works. It turns a news signal into a note about custom fabrication and architectural metal." 
         },
         { 
             id: 'generate-custom-suggestion', 
@@ -53,10 +53,10 @@ document.addEventListener("DOMContentLoaded", async () => {
            { 
             id: 'custom-user-social-post', 
             name: 'Product Post', 
-            demoPersona: "A senior GPC Product Marketing Specialist.", 
-            demoVoice: "Authoritative yet approachable. Focus on outcomes, not features.", 
-            demoInstructions: "Emphasize local reliability and GPC's deep roots in the Nebraska business community.", 
-            technicalPrompt: "This tool is wired to reach out to the GPC Product database to pull in 'Verbiage Context.' It takes your raw topic and selected products."
+            demoPersona: "A Ten Works fabricator writing about a finished stair, screen, or canopy.", 
+            demoVoice: "Plain-spoken and specific. Talk about the built work, not a catalog.", 
+            demoInstructions: "Name the project type and the metal. Keep it about custom fabrication in Wichita.", 
+            technicalPrompt: "This tool drafts a social post about Ten Works fabrication — stairs, screens, canopies, and other architectural metal — from the topic you give it."
         },
         { 
             id: 'refine-social-post', 
@@ -69,10 +69,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         { 
             id: 'generate-prospect-email', 
             name: 'Contact Email', 
-            demoPersona: "An experienced Strategic Markets Group sales lead.", 
-            demoVoice: "Value-first and peer-to-peer.", 
-            demoInstructions: "Keep it under 150 words. Anchor on a specific business outcome.", 
-            technicalPrompt: "This engine performs a 'triple-join' of data: user name/title, product verbiage context, and prospect industry." 
+            demoPersona: "A Ten Works project developer writing to an architect or general contractor.", 
+            demoVoice: "Peer to peer, short, and about the built work.", 
+            demoInstructions: "Keep it under 150 words. Anchor on a stair, screen, canopy, or other architectural metal scope.", 
+            technicalPrompt: "This engine joins the sender, the account, and the fabrication scope into a short email." 
         },
         { 
             id: 'get-activity-insight', 
