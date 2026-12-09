@@ -14,7 +14,8 @@ import {
     updateLastVisited,
     checkAndSetNotifications,
     hideGlobalLoader,
-    showToast, invokeApi
+    showToast, invokeApi,
+    AI_SUGGESTIONS_UNAVAILABLE
 } from './shared_constants.js';
 import { emailActionLabel, getIntegrationState, sendEmail } from './integrations.js';
 import { cognitoScoreOnFive, formatCognitoScore } from './score-scale.js';
@@ -535,9 +536,10 @@ document.addEventListener("DOMContentLoaded", async () => {
             return data; 
         } catch (error) {
             console.error("Error invoking get-gemini-suggestion Edge Function:", error);
-            return { 
-                subject: `Following up on ${account.name}'s latest news`, 
-                body: `Hi [FirstName],\n\nI saw the recent news about "${alert.headline}" and wanted to reach out.\n\n[Best regards,\n[Your Name]`
+            return {
+                unavailable: true,
+                subject: '',
+                body: AI_SUGGESTIONS_UNAVAILABLE
             };
         }
     }
@@ -555,8 +557,9 @@ document.addEventListener("DOMContentLoaded", async () => {
             return data;
         } catch (error) {
             return {
-                subject: `Error generating`,
-                body: `[Failed to generate custom AI suggestion]`
+                unavailable: true,
+                subject: '',
+                body: AI_SUGGESTIONS_UNAVAILABLE
             };
         }
     }

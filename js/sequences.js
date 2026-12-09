@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, initializeAppState, getState, addDays, loadSVGs, showGlobalLoader, hideGlobalLoader, setupGlobalSearch, checkAndSetNotifications, runWhenNavReady, invokeApi } from './shared_constants.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, initializeAppState, getState, addDays, loadSVGs, showGlobalLoader, hideGlobalLoader, setupGlobalSearch, checkAndSetNotifications, runWhenNavReady, invokeApi, friendlyAiError } from './shared_constants.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     console.log("sequences.js script started parsing.");
@@ -1299,7 +1299,8 @@ async function importMarketingSequence() {
 
         } catch (error) {
             console.error("Error generating AI sequence:", error);
-            showModal("Error", `Failed to generate AI sequence: ${error.message}. Please try again.`, null, false, `<button id="modal-ok-btn" class="btn-primary">OK</button>`);
+            if (aiGeneratedSequencePreview) aiGeneratedSequencePreview.classList.add('hidden');
+            showModal("AI unavailable", `<p class="placeholder-text" style="text-align:center;">${friendlyAiError(error)}</p>`, null, false, `<button id="modal-ok-btn" class="btn-primary">Close</button>`);
         }
     }
 

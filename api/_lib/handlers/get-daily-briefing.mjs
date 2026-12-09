@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
+import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -119,19 +120,10 @@ export default async function handler(req) {
       })
     });
 
-    const responseJson = await apiResponse.json();
-    const cleanJson = responseJson.candidates[0].content.parts[0].text;
-    
-    return new Response(cleanJson, {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 200
-    });
+    return respondFromGemini(apiResponse, corsHeaders);
 
   } catch (error) {
     console.error("Function Error:", error.message);
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 500
-    });
+    return aiUnavailableResponse(corsHeaders);
   }
 }

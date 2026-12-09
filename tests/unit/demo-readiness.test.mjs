@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { cognitoScoreOnFive, formatCognitoScore } from '../../js/score-scale.js';
 import { clientSummaryText, projectNeedsClientSummary } from '../../js/client-summary.js';
 import { analyticsBucket, isCampaignContent, visibleAdminContent } from '../../js/admin-metrics.js';
 import { inventoryLinePrice } from '../../js/inventory-price.js';
+import { readGeminiText, respondFromGemini, AI_UNAVAILABLE_BODY } from '../../api/_lib/gemini-result.mjs';
 import { launchedDealIdSet } from '../../js/project_launch_shared.js';
 
 describe('Cognito score scale', () => {
@@ -77,6 +79,57 @@ describe('inventory line price', () => {
         assert.equal(priced.source, 'cost');
         assert.equal(priced.amount, '4.25');
         assert.equal(priced.label, 'Cost');
+    });
+
+    it('prefers sell_price over cost_per_unit', () => {
+        const priced = inventoryLinePrice({ cost_per_unit: 4.25, sell_price: 9.5, unit_price: 8 });
+        assert.equal(priced.field, 'sell_price');
+        assert.equal(priced.label, 'Sell');
+        assert.equal(priced.amount, '9.5');
+    });
+});
+
+describe('Gemini response guard', () => {
+    it('treats HTTP 402 as unavailable and does not read candidates', async () => {
+        const res = {
+            ok: false,
+            status: 402,
+            async json() { throw new Error('should not parse a failed response'); }
+        };
+        assert.deepEqual(await readGeminiText(res), { ok: false });
+        assert.equal(AI_UNAVAILABLE_BODY.error, 'ai_unavailable');
+        assert.equal(AI_UNAVAILABLE_BODY.message, 'AI is temporarily unavailable');
+    });
+
+    it('rejects a 200 with no candidates', async () => {
+        const res = { ok: true, async json() { return { candidates: [] }; } };
+        assert.deepEqual(await readGeminiText(res), { ok: false });
+    });
+
+    it('returns candidate text on success', async () => {
+        const res = {
+            ok: true,
+            async json() {
+                return { candidates: [{ content: { parts: [{ text: '{"steps":[]}' }] } }] };
+            }
+        };
+        const read = await readGeminiText(res);
+        assert.equal(read.ok, true);
+        assert.equal(read.text, '{"steps":[]}');
+    });
+
+    it('returns the shared JSON error for a 402 Gemini response', async () => {
+        const res = new Response(JSON.stringify({ error: { message: 'prepayment credits depleted' } }), { status: 402 });
+        const out = await respondFromGemini(res, { 'Access-Control-Allow-Origin': '*' });
+        assert.equal(out.status, 503);
+        assert.deepEqual(await out.json(), AI_UNAVAILABLE_BODY);
+    });
+});
+
+describe('inventory sell_price migration', () => {
+    it('is the additive column only', () => {
+        const sql = readFileSync(new URL('../../supabase/migrations/20261209120000_inventory_sell_price.sql', import.meta.url), 'utf8').trim();
+        assert.equal(sql, 'alter table public.inventory_items add column if not exists sell_price numeric;');
     });
 });
 

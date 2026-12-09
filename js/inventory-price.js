@@ -1,8 +1,6 @@
 /**
- * Proposal lines should use a sell price when the inventory row has one.
- * This database only stores cost_per_unit (no sell column, no material markup).
- * Callers still check sell fields so a future column is picked up from select('*')
- * without a migration in this change.
+ * Proposal lines prefer sell_price (then other sell columns) and label that Sell.
+ * cost_per_unit is the fallback and is labeled Cost.
  */
 const SELL_FIELDS = ['sell_price', 'unit_price', 'price_per_unit', 'list_price', 'price'];
 

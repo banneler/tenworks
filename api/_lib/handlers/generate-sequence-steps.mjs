@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
+import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -87,31 +88,16 @@ export default async function handler(req) {
       body: JSON.stringify(payload)
     });
 
-    if (!apiResponse.ok) {
-        const errorDetail = await apiResponse.text();
-        throw new Error(`Gemini API returned ${apiResponse.status}: ${errorDetail}`);
-    }
-
-    const responseJson = await apiResponse.json();
-    
-    // Defensive check for response structure
-    if (!responseJson.candidates?.[0]?.content?.parts?.[0]?.text) {
-        console.error("Incomplete Gemini Response:", JSON.stringify(responseJson));
-        throw new Error("Gemini failed to generate valid content. Check safety settings or quota.");
-    }
-
-    const content = responseJson.candidates[0].content.parts[0].text;
-
-    return new Response(content, {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 200
-    });
+    return respondFromGemini(apiResponse, corsHeaders);
 
   } catch (error) {
     console.error("EDGE FUNCTION CRASH:", error.message);
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 500
-    });
+    if (error?.message === 'Missing essential sequence parameters.') {
+      return new Response(JSON.stringify({ error: error.message }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 400
+      });
+    }
+    return aiUnavailableResponse(corsHeaders);
   }
 }

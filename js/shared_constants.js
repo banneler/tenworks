@@ -21,11 +21,38 @@ export async function invokeApi(supabaseClient, name, { body = {} } = {}) {
         });
         const text = await res.text();
         let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-        if (!res.ok) return { data: null, error: new Error((data && data.error) || `Request failed (${res.status})`) };
+        if (!res.ok) {
+            const code = data && typeof data === 'object' && !Array.isArray(data) ? data.error : null;
+            const providerText = [
+                typeof code === 'string' ? code : '',
+                code && typeof code === 'object' ? code.message : '',
+                data && typeof data === 'object' ? data.message : '',
+                typeof data === 'string' ? data : ''
+            ].join(' ');
+            const unavailable = res.status === 402
+                || code === 'ai_unavailable'
+                || /prepayment|credits depleted|temporarily unavailable/i.test(providerText);
+            const err = new Error(unavailable
+                ? 'AI suggestions are unavailable right now'
+                : (typeof code === 'string' ? code : `Request failed (${res.status})`));
+            err.code = unavailable ? 'ai_unavailable' : (typeof code === 'string' ? code : null);
+            return { data: null, error: err };
+        }
         return { data, error: null };
     } catch (error) {
         return { data: null, error };
     }
+}
+
+export const AI_SUGGESTIONS_UNAVAILABLE = 'AI suggestions are unavailable right now';
+
+export function friendlyAiError(error) {
+    const msg = String(error?.message || '');
+    if (/not signed in/i.test(msg)) return 'Please sign in again.';
+    if (error?.code === 'ai_unavailable' || /prepayment|credits depleted|temporarily unavailable|ai_unavailable|\b402\b|gemini/i.test(msg)) {
+        return AI_SUGGESTIONS_UNAVAILABLE;
+    }
+    return 'Something went wrong. Please try again.';
 }
 
 export const themes = ["dark", "light", "green", "blue", "corporate"];
@@ -876,7 +903,8 @@ export async function setupGlobalSearch(supabase) {
 
         } catch (error) {
             console.error("Error invoking global-search function:", error);
-            searchResultsContainer.innerHTML = `<div class="search-result-item">Error: ${error.message}</div>`;
+            const note = error?.code === 'ai_unavailable' ? AI_SUGGESTIONS_UNAVAILABLE : 'Search is unavailable right now.';
+            searchResultsContainer.innerHTML = `<div class="search-result-item">${note}</div>`;
         }
     }
 
