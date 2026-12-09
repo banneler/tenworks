@@ -11,8 +11,10 @@ import {
     showActionSuccess,
     loadSVGs,
     setupUserMenuAndAuth,
-    hideGlobalLoader, invokeApi
+    hideGlobalLoader, invokeApi,
+    getDealValue
 } from './shared_constants.js';
+import { analyticsBucket, asRows, visibleAdminContent } from './admin-metrics.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -263,6 +265,8 @@ async function loadContentData() {
     if (tE || sE) { showToast('Error loading content.', 'error'); console.error(tE || sE); }
     state.allTemplates = t || [];
     state.allSequences = s || [];
+    state.hiddenTemplateCount = state.allTemplates.length - visibleAdminContent(state.allTemplates).length;
+    state.hiddenSequenceCount = state.allSequences.length - visibleAdminContent(state.allSequences).length;
     renderContentTable();
 }
 
@@ -360,23 +364,30 @@ function renderContentTable() {
 
     if (state.contentView === 'templates') {
         thead.innerHTML = `<tr><th>Template Name</th><th>Creator</th><th>Shared</th><th>Actions</th></tr>`;
-        tbody.innerHTML = state.allTemplates.map(t => `
-            <tr data-id="${t.id}" data-type="template">
-                <td>${t.name}</td>
-                <td>${t.user_quotas?.full_name || 'N/A'}</td>
-                <td><input type="checkbox" class="share-toggle" ${t.is_shared ? 'checked' : ''}></td>
-                <td><button class="btn-danger btn-sm delete-content-btn">Delete</button></td>
-            </tr>`).join('');
+        tbody.innerHTML = contentRowsHtml(visibleAdminContent(state.allTemplates), 'template', state.hiddenTemplateCount, 'email templates');
     } else if (state.contentView === 'sequences') {
         thead.innerHTML = `<tr><th>Sequence Name</th><th>Creator</th><th>Shared</th><th>Actions</th></tr>`;
-        tbody.innerHTML = state.allSequences.map(s => `
-            <tr data-id="${s.id}" data-type="sequence">
-                <td>${s.name}</td>
-                <td>${s.user_quotas?.full_name || 'N/A'}</td>
-                <td><input type="checkbox" class="share-toggle" ${s.is_shared ? 'checked' : ''}></td>
+        tbody.innerHTML = contentRowsHtml(visibleAdminContent(state.allSequences), 'sequence', state.hiddenSequenceCount, 'marketing sequences');
+    }
+}
+
+function contentRowsHtml(rows, type, hiddenCount, label) {
+    const body = rows.map(row => `
+            <tr data-id="${row.id}" data-type="${type}">
+                <td>${row.name}</td>
+                <td>${row.user_quotas?.full_name || 'N/A'}</td>
+                <td><input type="checkbox" class="share-toggle" ${row.is_shared ? 'checked' : ''}></td>
                 <td><button class="btn-danger btn-sm delete-content-btn">Delete</button></td>
             </tr>`).join('');
+    if (body) {
+        return hiddenCount
+            ? body + `<tr><td colspan="4"><p class="empty-state" style="margin:0;">${hiddenCount} campaign ${label === 'email templates' ? 'template' : 'sequence'}${hiddenCount === 1 ? '' : 's'} hidden. They stay in the database.</p></td></tr>`
+            : body;
     }
+    const hiddenNote = hiddenCount
+        ? `Campaign ${label} stay in the database and are hidden here.`
+        : `Nothing to share yet.`;
+    return `<tr><td colspan="4"><div class="empty-state"><strong>No ${label}</strong><p>${hiddenNote}</p></div></td></tr>`;
 }
 
 function renderActivityLogTable() {
@@ -395,8 +406,9 @@ function renderActivityLogTable() {
 
 function populateAnalyticsFilters() {
     const repFilter = document.getElementById('analytics-rep-filter');
+    if (!repFilter) return;
     repFilter.innerHTML = '<option value="all">All Reps</option>';
-    state.allUsers.filter(u => !u.exclude_from_reporting).forEach(user => {
+    asRows(state.allUsers).filter(u => !u.exclude_from_reporting).forEach(user => {
         repFilter.innerHTML += `<option value="${user.user_id}">${user.full_name}</option>`;
     });
 }
@@ -404,17 +416,20 @@ function populateAnalyticsFilters() {
 function renderAnalyticsDashboard() {
     const { userId, dateRange, chartView } = state.analyticsFilters;
     const { startDate, endDate } = getDateRange(dateRange);
-    const usersForAnalytics = state.allUsers.filter(u => !u.exclude_from_reporting);
+    const usersForAnalytics = asRows(state.allUsers).filter(u => !u.exclude_from_reporting);
     
-    const filterDataByCreationDate = (data, dateField) => data.filter(item => {
-        if (!item[dateField]) return false;
-        const itemDate = new Date(item[dateField]);
+    const filterDataByCreationDate = (data, dateField) => asRows(data).filter(item => {
+        const raw = item?.[dateField] || item?.created_at;
+        if (!raw) return false;
+        const itemDate = new Date(raw);
+        if (Number.isNaN(itemDate.getTime())) return false;
         const userMatch = (userId === 'all' || item.user_id === userId);
         const userIncluded = usersForAnalytics.some(u => u.user_id === item.user_id);
         return userIncluded && userMatch && itemDate >= startDate && itemDate <= endDate;
     });
 
-    const filterTasks = (data) => data.filter(t => {
+    const filterTasks = (data) => asRows(data).filter(t => {
+        if (!t?.due_date) return false;
         const userMatch = (userId === 'all' || t.user_id === userId);
         const userIncluded = usersForAnalytics.some(u => u.user_id === t.user_id);
         const isPastDue = new Date(t.due_date) < new Date();
@@ -423,17 +438,19 @@ function renderAnalyticsDashboard() {
 
     const groupByUser = (data, valueField = null) => {
         return usersForAnalytics.map(user => {
-            const userItems = data.filter(item => item.user_id === user.user_id);
+            const userItems = asRows(data).filter(item => item.user_id === user.user_id);
             const value = valueField ? userItems.reduce((sum, item) => sum + (item[valueField] || 0), 0) : userItems.length;
             return { label: user.full_name, value };
         }).sort((a,b) => b.value - a.value);
     };
     
-    const activities = filterDataByCreationDate(state.analyticsData.activities, 'date');
-    const sequences = filterDataByCreationDate(state.analyticsData.contact_sequences, 'last_completed_date');
-    const tasks = filterTasks(state.analyticsData.tasks);
-    const newDeals = filterDataByCreationDate(state.analyticsData.deals, 'created_at');
-    const closedWonDeals = state.analyticsData.deals.filter(d => {
+    const deals = analyticsBucket(state.analyticsData, 'deals');
+    const activities = filterDataByCreationDate(analyticsBucket(state.analyticsData, 'activities'), 'date');
+    const sequences = filterDataByCreationDate(analyticsBucket(state.analyticsData, 'contact_sequences'), 'last_completed_date');
+    const tasks = filterTasks(analyticsBucket(state.analyticsData, 'tasks'));
+    const newDeals = filterDataByCreationDate(deals, 'created_at');
+    const dealDollars = (deal) => Number(getDealValue(deal)) || 0;
+    const closedWonDeals = deals.filter(d => {
         const userMatch = (userId === 'all' || d.user_id === userId);
         const userIncluded = usersForAnalytics.some(u => u.user_id === d.user_id);
         if (!d.close_month) return false;
@@ -448,6 +465,7 @@ function renderAnalyticsDashboard() {
         const chartWrapper = container.querySelector('.chart-wrapper');
         const toggleBtn = container.querySelector('.chart-toggle-btn');
         
+        if (!metricCard || !chartWrapper || !toggleBtn) return;
         if (isIndividualView) {
             metricCard.classList.add('hidden');
             chartWrapper.classList.remove('hidden');
@@ -463,15 +481,15 @@ function renderAnalyticsDashboard() {
     document.getElementById('sequences-metric').textContent = sequences.length;
     document.getElementById('tasks-metric').textContent = tasks.length;
     document.getElementById('new-deals-metric').textContent = newDeals.length;
-    document.getElementById('new-deals-value-metric').textContent = formatCurrencyK(newDeals.reduce((s, d) => s + (d.mrc || 0), 0));
-    document.getElementById('closed-won-metric').textContent = formatCurrencyK(closedWonDeals.reduce((s, d) => s + (d.mrc || 0), 0));
+    document.getElementById('new-deals-value-metric').textContent = formatCurrencyK(newDeals.reduce((s, d) => s + dealDollars(d), 0));
+    document.getElementById('closed-won-metric').textContent = formatCurrencyK(closedWonDeals.reduce((s, d) => s + dealDollars(d), 0));
 
     renderChart('activities-chart', groupByUser(activities), false);
     renderChart('sequences-chart', groupByUser(sequences), false);
     renderChart('tasks-chart', groupByUser(tasks), false);
     renderChart('new-deals-chart', groupByUser(newDeals), false);
-    renderChart('new-deals-value-chart', groupByUser(newDeals, 'mrc'), true);
-    renderChart('closed-won-chart', groupByUser(closedWonDeals, 'mrc'), true);
+    renderChart('new-deals-value-chart', groupByUser(newDeals.map(d => ({ ...d, value: dealDollars(d) })), 'value'), true);
+    renderChart('closed-won-chart', groupByUser(closedWonDeals.map(d => ({ ...d, value: dealDollars(d) })), 'value'), true);
 }
 
 function renderChart(canvasId, data, isCurrency = false) {

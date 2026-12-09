@@ -17,6 +17,7 @@ import {
     showToast, invokeApi
 } from './shared_constants.js';
 import { emailActionLabel, getIntegrationState, sendEmail } from './integrations.js';
+import { cognitoScoreOnFive, formatCognitoScore } from './score-scale.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -53,14 +54,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     };
 
     const ORIGINAL_PROMPT_BASE_TEXT = `
-        You are an expert telecommunications sales executive working for Great Plains Communications. 
-        Based on what you know about the products and services your company offers, Write a concise, 
-        professional outreach email based on this intelligence. Let's leave out bracketed sections 
-        that require user input or selection in your final response. Read through your response twice 
-        and modify before providing your final suggested text. Finally, we want to be careful to not sound 
-        robotic or AI generated. You got this! Oh, and the code that receives this is looking for [FirstName] 
-        to lookup the associated contacts name and do not include anything past the valediction. 
-        My email client populates my signature.
+        You write for Ten Works, a metal fabrication shop in Wichita, Kansas.
+        The work is custom fabrication and architectural metal: stairs, railings, screens, canopies, and other project-based jobs.
+        Write a concise, professional outreach email based on this intelligence.
+        Leave out bracketed sections that require user input, except [FirstName], which the app replaces with the contact's name.
+        Do not include anything past the valediction. The email client adds the signature.
+        Sound like a person in the shop, not a product pitch.
     `.trim();
 
     // --- DOM SELECTORS ---
@@ -183,13 +182,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             : state.alerts.filter(a => a.status !== 'New');
 
       
-        if (state.filterRelevance) alertsToRender = alertsToRender.filter(alert => alert.relevance_score === parseInt(state.filterRelevance));
+        if (state.filterRelevance) alertsToRender = alertsToRender.filter(alert => cognitoScoreOnFive(alert.relevance_score) === parseInt(state.filterRelevance, 10));
         if (state.filterAccountId) alertsToRender = alertsToRender.filter(alert => alert.account_id === parseInt(state.filterAccountId));
 
         alertsToRender.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
         if (alertsToRender.length === 0) {
-            alertsContainer.innerHTML = `<p class="placeholder-text">No account intelligence items found matching criteria.</p>`;
+            const filtered = state.filterRelevance || state.filterAccountId;
+            alertsContainer.innerHTML = filtered
+                ? `<div class="empty-state"><strong>Nothing matches these filters</strong><p>Clear them to see every account signal.</p></div>`
+                : `<div class="empty-state"><strong>No account signals yet</strong><p>When Cognito finds news about an account, it lands here with a score out of 5.</p></div>`;
             return;
         }
 
@@ -206,9 +208,9 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <button class="btn-secondary action-btn" data-action="dismiss">Dismiss</button>
                 </div>` : '';
             
-            const relevanceScore = alert.relevance_score || 0;
-            const relevanceEmoji = relevanceScore >= 4 ? ' 🔥' : '';
-            const relevanceDisplay = `<span class="alert-relevance-pill">Score: ${relevanceScore}/5${relevanceEmoji}</span>`;
+            const relevance = formatCognitoScore(alert.relevance_score);
+            const relevanceEmoji = relevance.hot ? ' 🔥' : '';
+            const relevanceDisplay = `<span class="alert-relevance-pill">Score: ${relevance.label}${relevanceEmoji}</span>`;
 
             card.innerHTML = `
                 <div class="alert-header">
@@ -247,7 +249,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (leadsToRender.length === 0) {
-            alertsContainer.innerHTML = `<p class="placeholder-text">No fresh leads found. Try running the Hunter engine.</p>`;
+            const filtered = state.filterStage || state.searchTerm;
+            alertsContainer.innerHTML = filtered
+                ? `<div class="empty-state"><strong>No leads match</strong><p>Try another stage or clear the search.</p></div>`
+                : `<div class="empty-state"><strong>No project leads yet</strong><p>Fabrication opportunities Hunter finds will show up here.</p></div>`;
             return;
         }
 
@@ -342,9 +347,9 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
         }
         
-        const currentRelevanceScore = state.selectedAlert.relevance_score || 0;
-        const modalRelevanceEmoji = currentRelevanceScore >= 4 ? ' 🔥' : '';
-        const relevanceSectionHTML = `<p class="alert-relevance">Relevance: <span id="relevance-score-display">${currentRelevanceScore}/5</span><span id="relevance-fire-emoji">${modalRelevanceEmoji}</span></p>`;
+        const currentRelevance = formatCognitoScore(state.selectedAlert.relevance_score);
+        const modalRelevanceEmoji = currentRelevance.hot ? ' 🔥' : '';
+        const relevanceSectionHTML = `<p class="alert-relevance">Relevance: <span id="relevance-score-display">${currentRelevance.label}</span><span id="relevance-fire-emoji">${modalRelevanceEmoji}</span></p>`;
     
         const modalBodyContent = `
             <div class="action-center-content">

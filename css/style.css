@@ -5099,6 +5099,26 @@ h1, h2, h3, h4, h5, h6 {
     margin-top: 2rem;
     font-style: italic;
 }
+.empty-state {
+    margin: 8px 0;
+    padding: 22px 16px;
+    text-align: center;
+    color: var(--text-medium);
+    border: 1px dashed var(--border-color);
+    background: rgba(255, 255, 255, 0.03);
+}
+.empty-state strong {
+    display: block;
+    color: var(--text-bright);
+    font-weight: 600;
+    font-style: normal;
+    margin-bottom: 4px;
+}
+.empty-state p {
+    margin: 0;
+    font-size: 0.9rem;
+    font-style: normal;
+}
 /* --- COGNITO NAV LINK STYLES (v3 - Final) --- */
 
 /* This container groups the Cognito logo and the User Menu at the bottom */

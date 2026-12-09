@@ -111,6 +111,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     const renderSequenceList = () => {
         if (!sequenceList) return;
         sequenceList.innerHTML = "";
+        if (state.sequences.length === 0) {
+            sequenceList.innerHTML = `<div class="empty-state"><strong>No sequences yet</strong><p>Add one for a bid follow-up or a shop introduction.</p></div>`;
+            return;
+        }
         state.sequences
             .sort((a, b) => (a.name || "").localeCompare(b.name || ""))
             .forEach((seq) => {
@@ -172,13 +176,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         sequenceStepsFlow.innerHTML = "";
 
         if (!state.selectedSequenceId) {
-            sequenceStepsFlow.innerHTML = `<p class="placeholder-text">Select a sequence to view steps.</p>`;
+            sequenceStepsFlow.innerHTML = `<div class="empty-state"><strong>Pick a sequence</strong><p>Choose one on the left, or add a sequence for a fabrication follow-up.</p></div>`;
             return;
         }
 
         const steps = getStepsForSelectedSequence();
         if (steps.length === 0) {
-            sequenceStepsFlow.innerHTML = `<p class="placeholder-text">No steps yet. Add a step to build this sequence.</p>`;
+            sequenceStepsFlow.innerHTML = `<div class="empty-state"><strong>No steps yet</strong><p>Add an email, call, or shop task to build this sequence.</p></div>`;
             return;
         }
 
@@ -1396,7 +1400,7 @@ async function importMarketingSequence() {
 
         showModal("Save AI Generated Sequence", `
             <label>New Sequence Name:</label>
-            <input type="text" id="modal-new-sequence-name" required placeholder="e.g., AI Generated Outreach Sequence">
+            <input type="text" id="modal-new-sequence-name" required placeholder="e.g., Stair bid follow-up">
         `, async () => {
             const newSequenceName = document.getElementById("modal-new-sequence-name").value.trim();
             if (!newSequenceName) {

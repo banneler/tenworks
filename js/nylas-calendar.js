@@ -200,7 +200,7 @@ export function mountNylasCalendar(supabase, { showModal, showToast }) {
                     <div class="form-group"><label for="nylas-event-start">Start</label><input id="nylas-event-start" type="time" class="form-control" value="${escapeHtml(startDefault)}"></div>
                     <div class="form-group"><label for="nylas-event-end">End</label><input id="nylas-event-end" type="time" class="form-control" value="${escapeHtml(endDefault)}"></div>
                 </div>
-                <p class="placeholder-text">Times stay between 7:00 AM and 6:00 PM, same as Constellation. Use Google or Outlook for anything outside that window.</p>
+                <p class="placeholder-text">Shop hours run 7:00 AM to 6:00 PM. Use Google or Outlook for anything outside that window.</p>
                 <div class="form-group"><label for="nylas-event-desc">Description</label><textarea id="nylas-event-desc" class="form-control" rows="4">${escapeHtml(prefill.description || '')}</textarea></div>
             `,
             async () => {
