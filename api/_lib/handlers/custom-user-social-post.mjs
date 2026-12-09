@@ -91,7 +91,6 @@ export default async function handler(req) {
     return respondFromGemini(apiResponse, corsHeaders, (text) => JSON.parse(text));
 
   } catch (err) {
-    console.error("Custom Social Post Error:", err.message);
-    return aiUnavailableResponse(corsHeaders);
+    return aiUnavailableResponse(corsHeaders, 503, { errorMessage: err?.message || 'handler exception' });
   }
 }

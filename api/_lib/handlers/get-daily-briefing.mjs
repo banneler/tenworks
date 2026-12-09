@@ -123,7 +123,6 @@ export default async function handler(req) {
     return respondFromGemini(apiResponse, corsHeaders);
 
   } catch (error) {
-    console.error("Function Error:", error.message);
-    return aiUnavailableResponse(corsHeaders);
+    return aiUnavailableResponse(corsHeaders, 503, { errorMessage: error?.message || 'handler exception' });
   }
 }

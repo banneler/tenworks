@@ -91,13 +91,12 @@ export default async function handler(req) {
     return respondFromGemini(apiResponse, corsHeaders);
 
   } catch (error) {
-    console.error("EDGE FUNCTION CRASH:", error.message);
     if (error?.message === 'Missing essential sequence parameters.') {
       return new Response(JSON.stringify({ error: error.message }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 400
       });
     }
-    return aiUnavailableResponse(corsHeaders);
+    return aiUnavailableResponse(corsHeaders, 503, { errorMessage: error?.message || 'handler exception' });
   }
 }

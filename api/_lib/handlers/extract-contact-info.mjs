@@ -108,7 +108,7 @@ export default async function handler(req) {
       body: JSON.stringify(payload)
     });
     const gemini = await readGeminiText(apiResponse);
-    if (!gemini.ok) return aiUnavailableResponse(corsHeaders);
+    if (!gemini.ok) return aiUnavailableResponse(corsHeaders, 503, gemini);
     let extractedText = gemini.text;
     // Safely extract JSON from potential markdown (re-introducing this for robustness)
     const jsonMatch = extractedText.match(/```json\s*([\s\S]*?)\s*```/);
@@ -128,7 +128,6 @@ export default async function handler(req) {
       status: 200
     });
   } catch (error) {
-    console.error("Error in Edge Function:", error.message);
-    return aiUnavailableResponse(corsHeaders);
+    return aiUnavailableResponse(corsHeaders, 503, { errorMessage: error?.message || 'handler exception' });
   }
 }

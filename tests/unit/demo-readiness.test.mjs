@@ -5,7 +5,8 @@ import { cognitoScoreOnFive, formatCognitoScore } from '../../js/score-scale.js'
 import { clientSummaryText, projectNeedsClientSummary } from '../../js/client-summary.js';
 import { analyticsBucket, isCampaignContent, visibleAdminContent } from '../../js/admin-metrics.js';
 import { inventoryLinePrice } from '../../js/inventory-price.js';
-import { readGeminiText, respondFromGemini, AI_UNAVAILABLE_BODY } from '../../api/_lib/gemini-result.mjs';
+import { readGeminiText, respondFromGemini, setAiLogContext, AI_UNAVAILABLE_BODY } from '../../api/_lib/gemini-result.mjs';
+import { GEMINI_STOCK_MODEL, geminiModels } from '../../api/_lib/env.mjs';
 import { launchedDealIdSet } from '../../js/project_launch_shared.js';
 
 describe('Cognito score scale', () => {
@@ -90,20 +91,25 @@ describe('inventory line price', () => {
 });
 
 describe('Gemini response guard', () => {
-    it('treats HTTP 402 as unavailable and does not read candidates', async () => {
-        const res = {
-            ok: false,
-            status: 402,
-            async json() { throw new Error('should not parse a failed response'); }
-        };
-        assert.deepEqual(await readGeminiText(res), { ok: false });
+    it('reads Gemini error status and message from HTTP 402', async () => {
+        const res = new Response(JSON.stringify({
+            error: { status: 'FAILED_PRECONDITION', message: 'prepayment credits depleted' },
+        }), { status: 402 });
+        const read = await readGeminiText(res);
+        assert.equal(read.ok, false);
+        assert.equal(read.httpStatus, 402);
+        assert.equal(read.errorStatus, 'FAILED_PRECONDITION');
+        assert.equal(read.errorMessage, 'prepayment credits depleted');
         assert.equal(AI_UNAVAILABLE_BODY.error, 'ai_unavailable');
         assert.equal(AI_UNAVAILABLE_BODY.message, 'AI is temporarily unavailable');
     });
 
     it('rejects a 200 with no candidates', async () => {
-        const res = { ok: true, async json() { return { candidates: [] }; } };
-        assert.deepEqual(await readGeminiText(res), { ok: false });
+        const res = new Response(JSON.stringify({ candidates: [] }), { status: 200 });
+        const read = await readGeminiText(res);
+        assert.equal(read.ok, false);
+        assert.equal(read.httpStatus, 200);
+        assert.equal(read.errorMessage, 'missing candidates');
     });
 
     it('returns candidate text on success', async () => {
@@ -123,6 +129,54 @@ describe('Gemini response guard', () => {
         const out = await respondFromGemini(res, { 'Access-Control-Allow-Origin': '*' });
         assert.equal(out.status, 503);
         assert.deepEqual(await out.json(), AI_UNAVAILABLE_BODY);
+    });
+
+    it('logs one structured line and strips keys and urls', async () => {
+        const lines = [];
+        const original = console.error;
+        console.error = (line) => lines.push(line);
+        const secret = 'AIzaSySECRETKEYVALUE123456';
+        const res = new Response(JSON.stringify({
+            error: {
+                status: 'FAILED_PRECONDITION',
+                message: `prepayment credits depleted key=${secret} https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash:generateContent?key=${secret}`,
+            },
+        }), { status: 402 });
+        try {
+            setAiLogContext({ action: 'get-daily-briefing', model: 'gemini-3.7-flash' });
+            const out = await respondFromGemini(res, {});
+            assert.equal(out.status, 503);
+        } finally {
+            console.error = original;
+        }
+        assert.equal(lines.length, 1);
+        const logged = JSON.parse(lines[0]);
+        assert.equal(logged.event, 'ai_unavailable');
+        assert.equal(logged.action, 'get-daily-briefing');
+        assert.equal(logged.model, 'gemini-3.7-flash');
+        assert.equal(logged.httpStatus, 402);
+        assert.equal(logged.errorStatus, 'FAILED_PRECONDITION');
+        assert.match(logged.errorMessage, /prepayment credits depleted/);
+        assert.equal(logged.errorMessage.includes(secret), false);
+        assert.equal(logged.errorMessage.includes('http'), false);
+        assert.equal(JSON.stringify(logged).includes('generateContent'), false);
+        assert.ok(logged.errorMessage.length <= 300);
+    });
+});
+
+describe('Gemini model id', () => {
+    it('keeps the deprecated-but-routed default and lets GEMINI_MODEL override it', () => {
+        assert.equal(GEMINI_STOCK_MODEL, 'gemini-3.7-flash');
+        const previous = process.env.GEMINI_MODEL;
+        const before = geminiModels()[0];
+        process.env.GEMINI_MODEL = 'gemini-3.8-flash';
+        try {
+            assert.equal(geminiModels()[0], 'gemini-3.8-flash');
+        } finally {
+            if (previous == null) delete process.env.GEMINI_MODEL;
+            else process.env.GEMINI_MODEL = previous;
+        }
+        assert.equal(geminiModels()[0], before);
     });
 });
 

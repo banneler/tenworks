@@ -66,7 +66,6 @@ export default async function handler(req) {
     return respondFromGemini(apiResponse, corsHeaders, (text) => text.replace(/```json|```/g, "").trim());
 
   } catch (err) {
-    console.error("Social Refinement Error:", err.message);
-    return aiUnavailableResponse(corsHeaders);
+    return aiUnavailableResponse(corsHeaders, 503, { errorMessage: err?.message || 'handler exception' });
   }
 }

@@ -1,5 +1,7 @@
 // Shared env + Gemini helpers for TenWorks Vercel functions.
 // gemini-flash-latest / 2.x models are retired; default to a current model with fallback.
+// gemini-3.7-flash is deprecated but still a valid id: Google routes those
+// requests to gemini-3.8-flash. GEMINI_MODEL overrides this default.
 export const GEMINI_STOCK_MODEL = 'gemini-3.7-flash';
 const RETIRED = new Set(['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest']);
 
