@@ -7,7 +7,6 @@
 import {
     SUPABASE_URL,
     SUPABASE_ANON_KEY,
-    formatCurrency,
     showToast,
     setupUserMenuAndAuth,
     loadSVGs,
@@ -15,6 +14,7 @@ import {
     runWhenNavReady,
     hideGlobalLoader
 } from './shared_constants.js';
+import { inventoryLinePrice } from './inventory-price.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -155,6 +155,12 @@ function blankPricingRow() {
     };
 }
 
+function formatPricingAmount(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '$0.00';
+    return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
 function rowLineTotal(row) {
     if (!row) return 0;
     if (row.kind === 'labor') {
@@ -169,7 +175,7 @@ let inventoryCatalog = [];
 let shopTrades = [];
 
 async function loadInventoryCatalog() {
-    const { data } = await supabase.from('inventory_items').select('id, sku, name, uom, cost_per_unit').order('name');
+    const { data } = await supabase.from('inventory_items').select('*').order('name');
     inventoryCatalog = data || [];
     return inventoryCatalog;
 }
@@ -231,8 +237,9 @@ function renderPricingLocations() {
             const labor = r.kind === 'labor';
             const qtyShown = labor ? (r.hours !== '' && r.hours != null ? r.hours : (r.qty ?? '')) : ((r.qty !== undefined && r.qty !== '') ? r.qty : 1);
             const priceShown = labor ? (r.rate !== '' && r.rate != null ? r.rate : (r.amount ?? '')) : (r.amount ?? '');
+            const priceLabel = r.price_basis === 'cost' ? 'Cost' : (r.price_basis === 'sell' ? 'Sell' : '');
             const linked = !labor && r.inventory_item_id
-                ? `<div class="text-xs text-[var(--primary-blue)] mt-1">Linked ${escapeHtml(r.sku || 'item')} <button type="button" class="pricing-unlink underline" data-loc-id="${loc.id}" data-row="${i}">clear</button></div>`
+                ? `<div class="text-xs text-[var(--primary-blue)] mt-1">Linked ${escapeHtml(r.sku || 'item')}${priceLabel ? ` · ${priceLabel}${r.amount !== '' && r.amount != null ? ' $' + escapeHtml(String(r.amount)) : ''}` : ''} <button type="button" class="pricing-unlink underline" data-loc-id="${loc.id}" data-row="${i}">clear</button></div>`
                 : '';
             const tradeChoices = [`<option value="">Choose a trade…</option>`].concat(shopTrades.map(trade =>
                 `<option value="${escapeAttr(trade.id)}" ${String(trade.id) === String(r.trade_id || '') ? 'selected' : ''}>${escapeHtml(trade.name || 'Trade')}</option>`
@@ -255,8 +262,8 @@ function renderPricingLocations() {
                     <input type="text" class="pricing-desc mt-1 w-full bg-black/30 border border-white/20 text-white py-1.5 px-2 text-sm" data-loc-id="${loc.id}" data-row="${i}" value="${escapeAttr(r.description)}" placeholder="${labor ? 'Labor description' : 'Description (free text is fine)'}">
                 </td>
                 <td class="pr-2 py-1 w-20"><input type="number" class="pricing-qty w-full bg-black/30 border border-white/20 text-white py-1.5 px-2 text-sm text-center" data-loc-id="${loc.id}" data-row="${i}" value="${escapeAttr(String(qtyShown))}" placeholder="${labor ? 'Hours' : '1'}" min="0" step="${labor ? '0.5' : '1'}"></td>
-                <td class="pr-2 py-1 w-28"><input type="number" class="pricing-amt w-full bg-black/30 border border-white/20 text-white py-1.5 px-2 text-sm" data-loc-id="${loc.id}" data-row="${i}" value="${escapeAttr(priceShown)}" placeholder="${labor ? 'Rate' : 'Sell price'}" step="0.01"></td>
-                <td class="py-1 w-24 text-right text-white/80 text-sm line-total">${formatCurrency(rowLineTotal(r))}</td>
+                <td class="pr-2 py-1 w-28"><input type="number" class="pricing-amt w-full bg-black/30 border border-white/20 text-white py-1.5 px-2 text-sm" data-loc-id="${loc.id}" data-row="${i}" value="${escapeAttr(priceShown)}" placeholder="${labor ? 'Rate' : (r.price_basis === 'cost' ? 'Cost' : 'Sell price')}" step="0.01"></td>
+                <td class="py-1 w-24 text-right text-white/80 text-sm line-total">${formatPricingAmount(rowLineTotal(r))}</td>
                 <td class="py-1 w-8"><button type="button" class="remove-row text-white/50 hover:text-red-400" data-loc-id="${loc.id}" data-row="${i}" aria-label="Remove"><i class="fas fa-times"></i></button></td>
             </tr>`;
         }).join('');
@@ -276,13 +283,13 @@ function renderPricingLocations() {
         const totalEl = document.getElementById('pricing-grand-total');
         if (!totalEl) return;
         const total = state.locations.reduce((sum, loc) => sum + (loc.rows || []).reduce((s, row) => s + rowLineTotal(row), 0), 0);
-        totalEl.textContent = `Proposal total: ${formatCurrency(total)}`;
+        totalEl.textContent = `Proposal total: ${formatPricingAmount(total)}`;
     }
     refreshGrandTotal();
     function refreshLineTotal(locId, rowIndex) {
         const row = pricingRow(locId, rowIndex);
         const lineEl = container.querySelector(`tr.pricing-row[data-loc-id="${locId}"][data-row="${rowIndex}"] .line-total`);
-        if (lineEl && row) lineEl.textContent = formatCurrency(rowLineTotal(row));
+        if (lineEl && row) lineEl.textContent = formatPricingAmount(rowLineTotal(row));
         refreshGrandTotal();
     }
     container.querySelectorAll('.pricing-kind').forEach(el => {
@@ -356,10 +363,14 @@ function renderPricingLocations() {
             const matches = el.parentElement.querySelector('.pricing-matches');
             if (!matches) return;
             const found = searchInventory(el.value);
-            matches.innerHTML = found.map(item => `
+            matches.innerHTML = found.map(item => {
+                const priced = inventoryLinePrice(item);
+                const priceBit = priced.label ? ` · ${priced.label} $${priced.amount}` : '';
+                return `
                 <button type="button" class="pricing-pick block w-full text-left px-2 py-1 text-xs text-white hover:bg-white/10" data-id="${escapeAttr(item.id)}">
-                    ${escapeHtml(item.sku || '')} — ${escapeHtml(item.name || '')} (${escapeHtml(item.uom || 'ea')})
-                </button>`).join('');
+                    ${escapeHtml(item.sku || '')} — ${escapeHtml(item.name || '')} (${escapeHtml(item.uom || 'ea')})${escapeHtml(priceBit)}
+                </button>`;
+            }).join('');
             matches.querySelectorAll('.pricing-pick').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const row = pricingRow(el.dataset.locId, parseInt(el.dataset.row, 10));
@@ -370,7 +381,9 @@ function renderPricingLocations() {
                     row.sku = item.sku || '';
                     row.unit = item.uom || '';
                     row.description = item.name || '';
-                    if (item.cost_per_unit != null) row.amount = String(item.cost_per_unit);
+                    const priced = inventoryLinePrice(item);
+                    row.price_basis = priced.source === 'none' ? null : priced.source;
+                    if (priced.amount !== '') row.amount = priced.amount;
                     renderPricingLocations();
                 });
             });
@@ -904,7 +917,7 @@ async function exportPdf(showPreview = true) {
         const projectComplete = document.getElementById('project-complete')?.value?.trim() || '';
         const lineTotalFn = rowLineTotal;
         const grandTotal = state.locations.reduce((sum, l) => sum + (l.rows || []).reduce((s, r) => s + lineTotalFn(r), 0), 0);
-        const grandTotalText = formatCurrency(grandTotal);
+        const grandTotalText = formatPricingAmount(grandTotal);
         const fullWidth = 540;
         const contentWidthPt = 480;
         const contentWidthPx = 640;
@@ -1072,7 +1085,7 @@ async function exportPdf(showPreview = true) {
             locations.forEach((loc, i) => {
                 const locName = loc.name || 'Location';
                 const locTotal = (loc.rows || []).reduce((s, r) => s + lineTotalFn(r), 0);
-                const locTotalText = formatCurrency(locTotal);
+                const locTotalText = formatPricingAmount(locTotal);
                 const isLast = i === locations.length - 1;
                 html += `
                 <div style="width:100%;margin-bottom:20px;font-family:sans-serif;">
@@ -1093,7 +1106,7 @@ async function exportPdf(showPreview = true) {
                     const q = labor ? (Number(r.hours !== '' && r.hours != null ? r.hours : r.qty) || 0) : (Number(r.qty) || 0);
                     const line = rowLineTotal(r);
                     const rowBg = rowIndex % 2 === 0 ? '#ffffff' : zebraLight;
-                    html += `<div style="display:flex;padding:10px 16px;border-bottom:1px solid ${tableRowBorder};color:#1F2329;background:${rowBg};"><div style="flex:1;">${escapeHtml(desc + unitLabel)}</div><div style="width:70px;text-align:center;">${q}</div><div style="width:100px;text-align:right;">${formatCurrency(unit)}</div><div style="width:110px;text-align:right;">${formatCurrency(line)}</div></div>`;
+                    html += `<div style="display:flex;padding:10px 16px;border-bottom:1px solid ${tableRowBorder};color:#1F2329;background:${rowBg};"><div style="flex:1;">${escapeHtml(desc + unitLabel)}</div><div style="width:70px;text-align:center;">${q}</div><div style="width:100px;text-align:right;">${formatPricingAmount(unit)}</div><div style="width:110px;text-align:right;">${formatPricingAmount(line)}</div></div>`;
                 });
                 html += `
                     </div>

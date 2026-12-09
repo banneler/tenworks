@@ -26,6 +26,16 @@ export function summarizeProposalContent(raw) {
     return { materials, labor, milestones, total };
 }
 
+/** Projects store the source deal on projects.deal_id. Those deals are already launched. */
+export function launchedDealIdSet(projects) {
+    const ids = new Set();
+    for (const project of projects || []) {
+        if (project?.deal_id == null || project.deal_id === '') continue;
+        ids.add(String(project.deal_id));
+    }
+    return ids;
+}
+
 export function proposalImportBlurb(plan) {
     if (!plan) return '';
     const bits = [];
@@ -46,10 +56,11 @@ export async function openSharedProjectLaunchModal({
     preSelectDealId = null,
     onSuccess = async () => {}
 }) {
-    const [{ data: deals, error: dealsError }, { data: templates, error: templatesError }, { data: templateTasks, error: tasksError }] = await Promise.all([
+    const [{ data: deals, error: dealsError }, { data: templates, error: templatesError }, { data: templateTasks, error: tasksError }, { data: existingProjects }] = await Promise.all([
         supabase.from('deals_tw').select('*').order('created_at', { ascending: false }),
         supabase.from('project_templates').select('*').order('name'),
-        supabase.from('project_template_tasks').select('*').order('sort_order')
+        supabase.from('project_template_tasks').select('*').order('sort_order'),
+        supabase.from('projects').select('id, deal_id')
     ]);
 
     if (dealsError) {
@@ -80,17 +91,24 @@ export async function openSharedProjectLaunchModal({
         if (s.includes('closed lost') || s === 'lost') return 2;
         return 1; // open / other — after Sold
     };
+    const launchedDealIds = launchedDealIdSet(existingProjects);
     const sortedDeals = [...deals].sort((a, b) => {
+        const launchedA = launchedDealIds.has(String(a.id)) ? 1 : 0;
+        const launchedB = launchedDealIds.has(String(b.id)) ? 1 : 0;
+        if (launchedA !== launchedB) return launchedA - launchedB;
         const r = stageRank(a.stage) - stageRank(b.stage);
         if (r !== 0) return r;
         return String(a.name || '').localeCompare(String(b.name || ''));
     });
+    const escOpt = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     const dealOptions = sortedDeals.map((d) => {
         const name = d.deal_name || d.name || 'Unnamed';
         const amt = Number(d.value ?? d.amount) || 0;
         const stageDisp = (d.stage === 'Closed Won' || String(d.stage||'').toLowerCase()==='closed won') ? 'Sold' : (d.stage || '');
         const stageLabel = stageDisp ? ` · ${stageDisp}` : '';
-        return `<option value="${d.id}" data-name="${name}" data-amt="${amt}">${name} (${formatCurrency(amt)}${stageLabel})</option>`;
+        const launched = launchedDealIds.has(String(d.id));
+        const launchedLabel = launched ? ' — Already launched' : '';
+        return `<option value="${escOpt(d.id)}" data-name="${escOpt(name)}" data-amt="${amt}"${launched ? ' disabled' : ''}>${escOpt(name)} (${formatCurrency(amt)}${escOpt(stageLabel)}${launchedLabel})</option>`;
     }).join('');
 
     const templateOptions = (templates || []).map(t => `<option value="${t.id}">${t.name}</option>`).join('');
@@ -118,6 +136,7 @@ export async function openSharedProjectLaunchModal({
         <div class="form-group">
             <label>Select Deal</label>
             <select id="launch-deal" class="form-control launch-project-deal-select">${dealOptions}</select>
+            ${sortedDeals.some(d => launchedDealIds.has(String(d.id))) ? `<p style="margin:8px 0 0; color:var(--text-medium); font-size:0.9rem;">Already launched: ${sortedDeals.filter(d => launchedDealIds.has(String(d.id))).map(d => escOpt(d.deal_name || d.name || 'Unnamed')).join(', ')}. Those deals stay in the list and cannot be launched again.</p>` : ''}
             <p id="launch-proposal-note" style="margin:8px 0 0; color:var(--text-medium); font-size:0.9rem;"></p>
         </div>
         <div class="form-group">
@@ -163,6 +182,11 @@ export async function openSharedProjectLaunchModal({
         }
 
         const selectedOpt = dealSelect.options[dealSelect.selectedIndex];
+        if (!selectedOpt || selectedOpt.disabled || launchedDealIds.has(String(dealSelect.value))) {
+            releaseConfirm();
+            showToast('That deal already has a project.', 'error');
+            return false;
+        }
         const projectName = selectedOpt?.dataset?.name || 'Unnamed';
         const dealValue = Number(selectedOpt?.dataset?.amt || 0);
         const startDate = document.getElementById('master-start-date')?.value || initialStartDate;
@@ -328,8 +352,12 @@ export async function openSharedProjectLaunchModal({
         const rowsContainer = document.getElementById('dynamic-phase-rows');
         const targetEndInput = document.getElementById('master-end-date');
 
-        if (preSelectDealId && launchDealSelect?.querySelector(`option[value="${preSelectDealId}"]`)) {
+        const preOpt = preSelectDealId ? launchDealSelect?.querySelector(`option[value="${preSelectDealId}"]`) : null;
+        if (preOpt && !preOpt.disabled) {
             launchDealSelect.value = preSelectDealId;
+        } else {
+            const firstOpen = [...(launchDealSelect?.options || [])].find(opt => opt.value && !opt.disabled);
+            if (firstOpen && launchDealSelect) launchDealSelect.value = firstOpen.value;
         }
 
         const renderTasks = () => {
