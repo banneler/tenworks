@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
 import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
+import { quotaForUser, requestUser, senderFromSources, senderLines } from '../sender.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,6 +21,8 @@ export default async function handler(req) {
     });
 
     const { data: { user } } = await supabaseUser.auth.getUser();
+    const quota = await quotaForUser(supabaseUser, (requestUser() || user)?.id);
+    const sender = senderFromSources({ user: requestUser() || user, quota });
 
     // 1. Fetch Ten Works Refinement Config
     const { data: config } = await supabaseAdmin
@@ -36,22 +39,23 @@ export default async function handler(req) {
       ${config?.persona || "You are a Senior Communications Coach for Ten Works Fabrication."}
       Voice: ${config?.voice || "Direct, collaborative, and partner-led."}
       Directive: ${config?.custom_instructions || "Maintain the 'Wild Ideas' spirit while applying specific edits."}
+      ${senderLines(sender)}
       
       ### Current Outreach Draft: 
       Subject: ${originalSuggestion.subject}
       Body: ${originalSuggestion.body}
 
-      ### Chad's Feedback/Instruction: 
+      ### Requested edit:
       "${userInstruction}"
 
       ### The Task:
-      Refine the email draft based on Chad's feedback. 
+      Refine the email draft based on that edit. 
       Ensure the tone remains professional but high-energy. 
       Focus on the outcome of the fabrication (monumental stairs, custom steel, unique wood elements).
 
       ### CRITICAL CONSTRAINTS:
       - Always preserve the [FirstName] placeholder exactly as it is.
-      - Do NOT include a signature block.
+      - Follow the sender sign-off above. Never invent a sender name.
       - Return ONLY a raw JSON object with keys: "subject" and "body".
     `;
 

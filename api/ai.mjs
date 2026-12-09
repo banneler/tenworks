@@ -4,6 +4,7 @@ import { requireUser } from './_lib/auth.mjs';
 import { installGeminiFallback } from './_lib/gemini-fetch.mjs';
 import { geminiModels } from './_lib/env.mjs';
 import { AI_UNAVAILABLE_BODY, logAiUnavailable, setAiLogContext } from './_lib/gemini-result.mjs';
+import { setRequestUser } from './_lib/sender.mjs';
 import customUserSocialPost from './_lib/handlers/custom-user-social-post.mjs';
 import extractContactInfo from './_lib/handlers/extract-contact-info.mjs';
 import generateCustomSuggestion from './_lib/handlers/generate-custom-suggestion.mjs';
@@ -45,6 +46,7 @@ export async function POST(req) {
   const handler = ACTIONS[action];
   if (!handler) return json({ error: `Unknown action: ${action}` }, 400);
   setAiLogContext({ action, model: geminiModels()[0] });
+  setRequestUser(auth.user);
   installGeminiFallback();
   // Re-issue the original body to the ported handler so its contract is unchanged.
   const inner = new Request('http://internal/' + action, {

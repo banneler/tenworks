@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
 import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
+import { quotaForUser, requestUser, senderFromSources, senderLines } from '../sender.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,6 +21,8 @@ export default async function handler(req) {
     });
 
     const { data: { user } } = await supabaseUser.auth.getUser();
+    const quota = await quotaForUser(supabaseUser, (requestUser() || user)?.id);
+    const sender = senderFromSources({ user: requestUser() || user, quota });
 
     // 1. Fetch Personalized Ten Works Config with Global Fallback
     const { data: config } = await supabaseAdmin
@@ -55,6 +58,8 @@ export default async function handler(req) {
       - activity_highlights: Provide a scannable, bulleted list of recent interactions. Start each line with a bullet (•).
       - key_players: Identify decision makers like Project Managers, Lead Architects, or Facilities Directors. Return a single comma-separated string of names and titles.
       - recommendation: Strategic next steps to move from "Proposal" to "Shop Phase" or "Install."
+      - ${senderLines(sender)}
+      - If icebreakers or any line is written as something this user would send, follow that sign-off. Never invent a sender name.
       - Return ONLY a raw JSON object.
     `;
 
