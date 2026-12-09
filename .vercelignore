@@ -7,5 +7,5 @@ proposal_templates/
 *.md
 *.code-workspace
 verify_contracts.sh
-package.json
-package-lock.json
+# package.json and package-lock.json must be uploaded. Vercel installs
+# @supabase/supabase-js from them before the functions are bundled.
