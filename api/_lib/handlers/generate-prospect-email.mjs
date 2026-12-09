@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
 import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
+import { requestUser, senderFromSources, senderLines } from '../sender.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -23,7 +24,8 @@ export default async function handler(req) {
     const { data: { user } } = await supabaseUser.auth.getUser();
 
     // 2. Fetch Identity & Personalized Voice
-    const { data: userData } = await supabaseUser.from('user_quotas').select('full_name, title').eq('user_id', user?.id).single();
+    const { data: userData } = await supabaseUser.from('user_quotas').select('full_name, title').eq('user_id', user?.id).maybeSingle();
+    const sender = senderFromSources({ user: requestUser() || user, quota: userData });
     
     const { data: config } = await supabaseAdmin
       .from('ai_configs')
@@ -37,16 +39,17 @@ export default async function handler(req) {
     // 3. THE PROMPT (TenWorks Branded Fallbacks)
     // We removed the product context block entirely.
     const prompt = `
-      ${config?.persona || `You are ${userData?.full_name || 'a Project Development Manager'}, ${userData?.title || 'at TenWorks Fabrication'}.`}
+      ${config?.persona || (sender.name ? `You are ${sender.name}${sender.title ? `, ${sender.title}` : ''}, with Ten Works.` : 'You write for Ten Works.')}
       Voice: ${config?.voice || "Industrial, executive, and direct."}
       Directive: ${config?.custom_instructions || "Focus on operational efficiency and ROI. Keep it concise."}
+      ${senderLines(sender)}
 
       Goal: ${userPrompt}
       Recipient: ${contactName} at ${accountName}
 
       Constraints: 
       - Use [FirstName] as a placeholder for the contact's first name.
-      - Do NOT include a signature or sign-off.
+      - Follow the sender sign-off above. Never invent a sender name.
       - Return a raw JSON object with keys: "subject" and "body".
     `;
 

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
 import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
+import { quotaForUser, requestUser, senderFromSources, senderLines } from '../sender.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,8 +21,10 @@ export default async function handler(req) {
     });
 
     const { data: { user } } = await supabaseUser.auth.getUser();
+    const quota = await quotaForUser(supabaseUser, (requestUser() || user)?.id);
+    const sender = senderFromSources({ user: requestUser() || user, quota });
 
-    // 1. Fetch Chad's Personalized Config with Ten Works Fallback
+    // 1. Fetch the user's saved config, with the Ten Works fallback below
     const { data: config } = await supabaseAdmin
       .from('ai_configs')
       .select('persona, voice, custom_instructions')
@@ -33,9 +36,10 @@ export default async function handler(req) {
 
     // 2. Ten Works Specific Strategic Prompt
     const prompt = `
-      ${config?.persona || "You are Chad Hershberger, Project Development Manager for Ten Works in Wichita."}
+      ${config?.persona || (sender.name ? `You are ${sender.name}${sender.title ? `, ${sender.title}` : ''}, with Ten Works in Wichita.` : 'You write for Ten Works in Wichita.')}
       Voice: ${config?.voice || "Happy, positive, and proactive. Professional but never robotic."}
       Directive: ${config?.custom_instructions || "Translate business news into a collaborative offer to build something cool."}
+      ${senderLines(sender)}
       
       ### TEN WORKS STRATEGY:
       Signal: ${alertData.headline} - ${alertData.summary}
@@ -46,9 +50,9 @@ export default async function handler(req) {
       Mention that we love 'tenacious problem solving' and 'boundless collaboration.'
 
       Constraints: 
-      - Write in the first person (Chad).
+      - Write in the first person as the sender named above.
       - Use [FirstName].
-      - Do NOT include a signature. 
+      - Follow the sender sign-off above. Never invent a sender name.
       - Keep it short, like a punchy LinkedIn DM or personal email.
       - Return ONLY a raw JSON object with keys "subject" and "body".
     `;

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
 import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
+import { quotaForUser, requestUser, senderFromSources, senderLines } from '../sender.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -16,6 +17,42 @@ function generateDynamicExample(stepTypes) {
     message: `Sample message for ${type}.`
   }));
   return JSON.stringify({ steps: exampleSteps });
+}
+
+export function buildSequencePrompt({ goal, steps, duration, types, persona, sender, example }) {
+  return `
+      You write outreach for Ten Works. We give shape to "Wild Ideas" via bespoke fabrication.
+      ${senderLines(sender)}
+      Generate an outreach sequence of ${steps} steps over ${duration} days.
+      Topic: "${goal}"
+      Persona/Voice: "${persona}"
+
+      **CRITICAL:** - Step Types MUST BE: ${types.join(', ')}.
+      - For 'Email', provide 'subject' and 'message'.
+      - For others, 'subject' MUST be empty.
+      - Use placeholders: [FirstName], [LastName], [AccountName].
+      - Follow the sender sign-off above on every email. Never invent a sender name.
+
+      Return ONLY a raw JSON object with a single key "steps".
+      Example: ${example}
+    `;
+}
+
+async function quotaFromRequest(req, userId) {
+  if (!userId) return null;
+  const url = env('SUPABASE_URL');
+  const anon = env('SUPABASE_ANON_KEY');
+  const authorization = req.headers.get('Authorization');
+  if (!url || !anon || !authorization) return null;
+  try {
+    const supabaseUser = createClient(url, anon, {
+      global: { headers: { Authorization: authorization } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    return await quotaForUser(supabaseUser, userId);
+  } catch {
+    return null;
+  }
 }
 
 export default async function handler(req) {
@@ -37,22 +74,12 @@ export default async function handler(req) {
 
     const gemini_api_key = env("GEMINI_API_KEY");
     const dynamicExample = generateDynamicExample(types);
-
-    const prompt = `
-      You are Chad Hershberger, Project Development Manager for Ten Works. We give shape to "Wild Ideas" via bespoke fabrication.
-      Generate an outreach sequence of ${steps} steps over ${duration} days.
-      Topic: "${goal}"
-      Persona/Voice: "${persona}"
-
-      **CRITICAL:** - Step Types MUST BE: ${types.join(', ')}.
-      - For 'Email', provide 'subject' and 'message'.
-      - For others, 'subject' MUST be empty.
-      - Use placeholders: [FirstName], [LastName], [AccountName].
-      - Do NOT include signatures.
-
-      Return ONLY a raw JSON object with a single key "steps".
-      Example: ${dynamicExample}
-    `;
+    const user = requestUser();
+    const quota = await quotaFromRequest(req, user?.id);
+    const sender = senderFromSources({ user, quota });
+    const prompt = buildSequencePrompt({
+      goal, steps, duration, types, persona, sender, example: dynamicExample,
+    });
 
     const API_URL = geminiUrl(gemini_api_key);
     
