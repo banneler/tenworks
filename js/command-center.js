@@ -17,7 +17,8 @@ import {
     runWhenNavReady,
     hideGlobalLoader,
     showToast,
-    showActionSuccess, invokeApi
+    showActionSuccess, invokeApi,
+    friendlyAiError
 } from './shared_constants.js';
 import { emailActionLabel, getIntegrationState, sendEmail } from './integrations.js';
 import { mountNylasCalendar } from './nylas-calendar.js';
@@ -252,7 +253,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             renderAIBriefing(briefing);
         } catch (error) {
             console.error("Error generating AI briefing:", error);
-            aiBriefingContainer.innerHTML = `<p class="error-text">Could not generate briefing. Please try again later.</p>`;
+            aiBriefingContainer.innerHTML = `<p class="placeholder-text">${friendlyAiError(error)}</p>`;
         }
     }
         

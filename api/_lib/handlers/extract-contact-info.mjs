@@ -1,5 +1,6 @@
 // File: extract-contact-info (in Supabase Dashboard)
 import { env, geminiUrl } from '../env.mjs';
+import { aiUnavailableResponse, readGeminiText } from '../gemini-result.mjs';
 // Define CORS headers to allow your app to call this function
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -106,24 +107,9 @@ export default async function handler(req) {
       },
       body: JSON.stringify(payload)
     });
-    // Handle API response errors
-    if (!apiResponse.ok) {
-      const errorBody = await apiResponse.text();
-      console.error(`Google API Error: ${apiResponse.status} ${apiResponse.statusText} - ${errorBody}`);
-      throw new Error(`Failed to get response from Gemini API: ${apiResponse.statusText}`);
-    }
-    const responseJson = await apiResponse.json();
-    // Extract the text part from Gemini's response
-    let extractedText = "";
-    if (responseJson.candidates && responseJson.candidates.length > 0 && responseJson.candidates[0].content && responseJson.candidates[0].content.parts && responseJson.candidates[0].content.parts.length > 0) {
-      extractedText = responseJson.candidates[0].content.parts[0].text;
-    } else {
-      // If no candidates or content, it might be a safety filter block
-      if (responseJson.promptFeedback && responseJson.promptFeedback.blockReason) {
-        throw new Error(`Gemini API blocked response: ${responseJson.promptFeedback.blockReason}`);
-      }
-      throw new Error("Gemini API response did not contain expected content or was empty.");
-    }
+    const gemini = await readGeminiText(apiResponse);
+    if (!gemini.ok) return aiUnavailableResponse(corsHeaders);
+    let extractedText = gemini.text;
     // Safely extract JSON from potential markdown (re-introducing this for robustness)
     const jsonMatch = extractedText.match(/```json\s*([\s\S]*?)\s*```/);
     if (jsonMatch && jsonMatch[1]) {
@@ -143,15 +129,6 @@ export default async function handler(req) {
     });
   } catch (error) {
     console.error("Error in Edge Function:", error.message);
-    // Return a 500 error response with the specific error message
-    return new Response(JSON.stringify({
-      error: `Failed to process image: ${error.message}`
-    }), {
-      headers: {
-        ...corsHeaders,
-        'Content-Type': 'application/json'
-      },
-      status: 500
-    });
+    return aiUnavailableResponse(corsHeaders);
   }
 }

@@ -12,7 +12,8 @@ import {
     runWhenNavReady,
     updateLastVisited,
     checkAndSetNotifications,
-    hideGlobalLoader, invokeApi
+    hideGlobalLoader, invokeApi,
+    AI_SUGGESTIONS_UNAVAILABLE
 } from './shared_constants.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -142,6 +143,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         modalArticleLink.href = item.link;
         modalArticleLink.textContent = item.link;
         postToLinkedInBtn.dataset.url = item.link;
+        const statusNote = document.getElementById('ai-status');
+        if (statusNote) { statusNote.hidden = true; statusNote.textContent = ''; }
 
         if (item.approved_copy && item.approved_copy.trim() !== "") {
             postTextArea.value = item.approved_copy;
@@ -155,9 +158,13 @@ document.addEventListener("DOMContentLoaded", async () => {
             const { data, error } = await invokeApi(supabase, 'generate-social-post', { body: { article: item } });
             if (error) {
                 console.error("Edge function error:", error);
-                suggestion = "Error generating suggestion. Please write your own or try again.";
+                suggestion = '';
+                const note = document.getElementById('ai-status');
+                if (note) { note.hidden = false; note.textContent = AI_SUGGESTIONS_UNAVAILABLE; }
             } else {
                 suggestion = data?.suggestion || "No suggestion returned. Please write your own.";
+                const note = document.getElementById('ai-status');
+                if (note) note.hidden = true;
             }
         } finally {
             setCardLoadingState(sourceCard, false);
@@ -218,8 +225,9 @@ document.addEventListener("DOMContentLoaded", async () => {
             const { data, error } = await invokeApi(supabase, 'refine-social-post', { body: { originalText, customPrompt } });
             
             if (error) {
-                alert("Error refining post.");
                 console.error(error);
+                const note = document.getElementById('ai-status');
+                if (note) { note.hidden = false; note.textContent = AI_SUGGESTIONS_UNAVAILABLE; }
             } else {
                 postTextArea.value = data.suggestion;
                 customPromptInput.value = ''; 

@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, formatMonthYear, formatSimpleDate, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, loadSVGs, addDays, showToast, setupGlobalSearch, checkAndSetNotifications, initializeAppState, getState, runWhenNavReady, hideGlobalLoader, invokeApi } from './shared_constants.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, formatMonthYear, formatSimpleDate, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, loadSVGs, addDays, showToast, setupGlobalSearch, checkAndSetNotifications, initializeAppState, getState, runWhenNavReady, hideGlobalLoader, invokeApi, friendlyAiError } from './shared_constants.js';
 import { emailActionLabel, getIntegrationState, sendEmail } from './integrations.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -679,7 +679,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         } catch (error) {
             console.error("Error invoking Edge Function or saving data:", error);
-            showToast(`Failed to process image: ${error.message}. Please try again.`, 'error');
+            showToast(friendlyAiError(error), 'error');
         } finally {
             hideModal();
         }
@@ -826,13 +826,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         } catch (e) {
             console.error("Error generating email:", e);
-            aiEmailSubject.value = "Error";
-            aiEmailBody.value = "An error occurred while generating the email. Please try again.";
+            aiEmailSubject.value = '';
+            aiEmailBody.value = friendlyAiError(e);
             
-            promptContainer.classList.add('hidden');
-            responseContainer.classList.remove('hidden');
+            promptContainer.classList.remove('hidden');
+            responseContainer.classList.add('hidden');
             
-            showToast("Failed to generate email.", "error");
+            showToast(friendlyAiError(e), 'error');
         } finally {
             generateButton.disabled = false;
             generateButton.textContent = originalButtonText;
@@ -1745,7 +1745,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
                 } catch (error) {
                     console.error("Error invoking AI insight Edge Function:", error);
-                    showModal("Error", `Failed to generate AI insight: ${error.message}. Please try again.`, null, false, `<button id="modal-ok-btn" class="btn-primary">OK</button>`);
+                    showModal("AI unavailable", `<p class="placeholder-text" style="text-align:center;">${friendlyAiError(error)}</p>`, null, false, `<button id="modal-ok-btn" class="btn-primary">Close</button>`);
                 }
             });
         }

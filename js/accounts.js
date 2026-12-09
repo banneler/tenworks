@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, formatMonthYear, formatMonthYearShort, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, loadSVGs, setupGlobalSearch, checkAndSetNotifications, initializeAppState, getState, formatCurrency, runWhenNavReady, getDealStageColorClass, getDealCardContent, getKanbanDealCardContent, getStageDisplayName, isWonStage, getDealValue, getElementsPillHtml, DEAL_ELEMENTS_LIST, showToast, hideGlobalLoader, invokeApi } from './shared_constants.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, formatMonthYear, formatMonthYearShort, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, loadSVGs, setupGlobalSearch, checkAndSetNotifications, initializeAppState, getState, formatCurrency, runWhenNavReady, getDealStageColorClass, getDealCardContent, getKanbanDealCardContent, getStageDisplayName, isWonStage, getDealValue, getElementsPillHtml, DEAL_ELEMENTS_LIST, showToast, hideGlobalLoader, invokeApi, friendlyAiError } from './shared_constants.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -1339,7 +1339,7 @@ const renderAccountList = () => {
 
         } catch (error) {
             console.error("Error invoking AI Briefing Edge Function:", error);
-            showToast(`Failed to generate AI briefing: ${error.message}. Please try again.`, "error");
+            showModal("AI unavailable", `<p class="placeholder-text" style="text-align:center;">${friendlyAiError(error)}</p>`, null, false, `<button id="modal-ok-btn" class="btn-primary">Close</button>`);
         }
     }
 

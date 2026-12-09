@@ -2,6 +2,7 @@
 import { CORS, json } from './_lib/http.mjs';
 import { requireUser } from './_lib/auth.mjs';
 import { installGeminiFallback } from './_lib/gemini-fetch.mjs';
+import { AI_UNAVAILABLE_BODY } from './_lib/gemini-result.mjs';
 import customUserSocialPost from './_lib/handlers/custom-user-social-post.mjs';
 import extractContactInfo from './_lib/handlers/extract-contact-info.mjs';
 import generateCustomSuggestion from './_lib/handlers/generate-custom-suggestion.mjs';
@@ -49,5 +50,10 @@ export async function POST(req) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
     body: JSON.stringify(rest),
   });
-  return handler(inner);
+  try {
+    return await handler(inner);
+  } catch (err) {
+    console.error(`AI action ${action} failed`, err?.message);
+    return json(AI_UNAVAILABLE_BODY, 503);
+  }
 }

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { env, geminiUrl } from '../env.mjs';
+import { aiUnavailableResponse, respondFromGemini } from '../gemini-result.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -64,13 +65,10 @@ export default async function handler(req) {
       })
     });
 
-    const responseJson = await apiResponse.json();
-    const cleanJson = responseJson.candidates[0].content.parts[0].text.replace(/```json|```/g, "").trim();
-    
-    return new Response(cleanJson, { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    return respondFromGemini(apiResponse, corsHeaders, (text) => text.replace(/```json|```/g, "").trim());
 
   } catch (err) {
     console.error("Activity Insight Error:", err.message);
-    return new Response(JSON.stringify({ error: err.message }), { headers: corsHeaders, status: 500 });
+    return aiUnavailableResponse(corsHeaders);
   }
 }

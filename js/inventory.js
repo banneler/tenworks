@@ -131,7 +131,8 @@ function renderTable() {
             <td style="${isLow ? 'color:var(--danger-red); font-weight:bold;' : ''}">${item.qty_on_hand} ${uom}</td>
             <td>${allocated} ${uom}</td>
             <td style="${isShort ? 'color:var(--danger-red); font-weight:bold;' : ''}">${available} ${uom}</td>
-            <td>${formatCurrency(item.cost_per_unit)}</td>
+            <td>${formatUnitPrice(item.cost_per_unit)}</td>
+            <td>${formatUnitPrice(item.sell_price)}</td>
             <td>
                 <button class="btn-secondary" style="padding:4px 8px; margin-right:4px;" onclick="window.orderMore(${item.id})" title="Order more"><i class="fas fa-truck"></i></button>
                 <button class="btn-secondary" style="padding:4px 8px;" onclick="window.editItem(${item.id})"><i class="fas fa-edit"></i></button>
@@ -248,6 +249,19 @@ window.cancelOrder = async (poId) => {
 
 const UOM_OPTIONS = ['ea', 'ft', 'lb', 'sheet', 'gal', 'box'];
 
+function formatUnitPrice(value) {
+    if (value == null || value === '') return '—';
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
+function sellPriceFromInput(raw) {
+    if (raw == null || String(raw).trim() === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+}
+
 function openAddItemModal() {
     showModal('Add Inventory Item', `
         <div class="form-grid" style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
@@ -257,8 +271,9 @@ function openAddItemModal() {
             <div><label>UOM</label><select id="inv-uom" class="form-control" style="background:var(--bg-dark); color:white;">${UOM_OPTIONS.map(u => `<option value="${u}">${u}</option>`).join('')}</select></div>
             <div><label>Location</label><input type="text" id="inv-loc" class="form-control"></div>
             <div><label>Qty On Hand</label><input type="number" id="inv-qty" class="form-control" value="0" min="0"></div>
-            <div><label>Reorder Point</label><input type="number" id="inv-reorder" class="form-control" value="0" min="0" placeholder="Low stock alert below this"></div>
             <div><label>Cost Per Unit</label><input type="number" id="inv-cost" class="form-control" value="0.00" step="0.01" min="0"></div>
+            <div><label>Sell Price</label><input type="number" id="inv-sell" class="form-control" value="" step="0.01" min="0" placeholder="Optional"></div>
+            <div style="grid-column:span 2;"><label>Reorder Point</label><input type="number" id="inv-reorder" class="form-control" value="0" min="0" placeholder="Low stock alert below this"></div>
         </div>
     `, async (modalBody) => {
         const catEl = modalBody.querySelector('#inv-cat');
@@ -274,7 +289,8 @@ function openAddItemModal() {
             location: modalBody.querySelector('#inv-loc')?.value?.trim() || null,
             qty_on_hand: Number(modalBody.querySelector('#inv-qty')?.value) || 0,
             reorder_point: Number(modalBody.querySelector('#inv-reorder')?.value) || 0,
-            cost_per_unit: Number(modalBody.querySelector('#inv-cost')?.value) || 0
+            cost_per_unit: Number(modalBody.querySelector('#inv-cost')?.value) || 0,
+            sell_price: sellPriceFromInput(modalBody.querySelector('#inv-sell')?.value)
         };
         const { error } = await supabase.from('inventory_items').insert(newItem);
         if (error) { showToast('Save failed: ' + error.message, 'error'); return false; }
@@ -301,8 +317,9 @@ function openEditItemModal(item) {
             <div><label>UOM</label><select id="inv-uom" class="form-control" style="background:var(--bg-dark); color:white;">${uomOptions}</select></div>
             <div><label>Location</label><input type="text" id="inv-loc" class="form-control" value="${(item.location || '').replace(/"/g, '&quot;')}"></div>
             <div><label>Qty On Hand</label><input type="number" id="inv-qty" class="form-control" value="${Number(item.qty_on_hand) || 0}" min="0"></div>
-            <div><label>Reorder Point</label><input type="number" id="inv-reorder" class="form-control" value="${Number(item.reorder_point) ?? ''}" min="0" placeholder="Low stock alert below this"></div>
             <div><label>Cost Per Unit</label><input type="number" id="inv-cost" class="form-control" value="${Number(item.cost_per_unit) || 0}" step="0.01" min="0"></div>
+            <div><label>Sell Price</label><input type="number" id="inv-sell" class="form-control" value="${item.sell_price == null || item.sell_price === '' ? '' : Number(item.sell_price)}" step="0.01" min="0" placeholder="Optional"></div>
+            <div style="grid-column:span 2;"><label>Reorder Point</label><input type="number" id="inv-reorder" class="form-control" value="${Number(item.reorder_point) ?? ''}" min="0" placeholder="Low stock alert below this"></div>
         </div>
     `, async (modalBody) => {
         const catEl = modalBody.querySelector('#inv-cat');
@@ -319,7 +336,8 @@ function openEditItemModal(item) {
             location: modalBody.querySelector('#inv-loc')?.value?.trim() || null,
             qty_on_hand: Number(modalBody.querySelector('#inv-qty')?.value) || 0,
             reorder_point: reorderVal === '' || reorderVal == null ? null : Number(reorderVal),
-            cost_per_unit: Number(modalBody.querySelector('#inv-cost')?.value) || 0
+            cost_per_unit: Number(modalBody.querySelector('#inv-cost')?.value) || 0,
+            sell_price: sellPriceFromInput(modalBody.querySelector('#inv-sell')?.value)
         };
         const { error } = await supabase.from('inventory_items').update(update).eq('id', item.id);
         if (error) { showToast('Update failed: ' + error.message, 'error'); return false; }
