@@ -1,6 +1,8 @@
 /** Demo calendar/email. Identity comes from the signed-in session, not a secret. */
 
 export const DEMO_FULL_NAME = 'Bryan Anneler';
+export const DEMO_USER_ID = '0d7fbfd9-1a54-4805-a390-dc4596508760';
+export const DEMO_EMAIL = 'zz-demo+20261215@constellation-crm.com';
 export const DEMO_CONNECTED_LABEL = 'Connected: Google (bryan@tenworks demo)';
 export const DEMO_OFF_TOAST = 'Demo mode: sending is off';
 
@@ -14,9 +16,13 @@ export function sessionFullName(user) {
     return String(meta.full_name || meta.fullName || meta.name || '').replace(/\s+/g, ' ').trim();
 }
 
-/** True for the former ZZ Demo login, identified by the name on the session. */
+/** Former ZZ Demo login. Name alone is not unique, so the session id or email decides. */
 export function isDemoAccount(user) {
-    return sessionFullName(user) === DEMO_FULL_NAME;
+    if (!user) return false;
+    if (user.id === DEMO_USER_ID) return true;
+    const email = String(user.email || '').trim().toLowerCase();
+    if (email && email === DEMO_EMAIL) return true;
+    return sessionFullName(user) === DEMO_FULL_NAME && email.includes('zz-demo');
 }
 
 export function isDemoMode({ user, search } = {}) {

@@ -9,10 +9,21 @@ function user(name) {
     return { id: 'user-1', email: 'person@example.com', user_metadata: { full_name: name } };
 }
 
+function demoLogin() {
+    return {
+        id: '0d7fbfd9-1a54-4805-a390-dc4596508760',
+        email: 'zz-demo+20261215@constellation-crm.com',
+        user_metadata: { full_name: 'Bryan Anneler' },
+    };
+}
+
 function supabaseFor(name) {
     return {
         auth: {
-            getSession: async () => ({ data: { session: { access_token: 'test-token', user: user(name) } }, error: null }),
+            getSession: async () => ({
+                data: { session: { access_token: 'test-token', user: name === 'Bryan Anneler' ? demoLogin() : user(name) } },
+                error: null,
+            }),
         },
         from() {
             throw new Error('supabase query should not run');
@@ -34,13 +45,15 @@ describe('demo mode gating', () => {
     });
 
     it('turns on for Bryan Anneler and for ?demo=1, and leaves other users off', () => {
-        assert.equal(isDemoAccountClient(user('Bryan Anneler')), true);
-        assert.equal(isDemoAccount(user('Bryan Anneler')), true);
+        const demoUser = { ...user('Bryan Anneler'), id: '0d7fbfd9-1a54-4805-a390-dc4596508760', email: 'zz-demo+20261215@constellation-crm.com' };
+        assert.equal(isDemoAccountClient(demoUser), true);
+        assert.equal(isDemoAccount(demoUser), true);
+        assert.equal(isDemoAccountClient(user('Bryan Anneler')), false);
         assert.equal(isDemoAccountClient(user('ZZ Demo')), false);
         assert.equal(isDemoAccountClient(user('Ada Nguyen')), false);
         assert.equal(isDemoMode({ user: user('Ada Nguyen'), search: '' }), false);
         assert.equal(isDemoMode({ user: user('Ada Nguyen'), search: '?demo=1' }), true);
-        assert.equal(isDemoMode({ user: user('Bryan Anneler'), search: '' }), true);
+        assert.equal(isDemoMode({ user: demoUser, search: '' }), true);
     });
 
     it('serves mock integration state without calling Nylas or fetch', async () => {
