@@ -12,7 +12,9 @@ On the Talent page, an admin opens the existing person editor and can:
 - pick an existing login by email (`admin_users_list`)
 - or paste an email (`admin_link_crew_by_email`)
 
-Shop Floor (`mobile.html`) finds the crew row with `auth.uid()`. A leader sees the leader screens. Everyone else who is linked sees My Tasks Today. A login with no crew row gets: "Your user profile is not linked to a shop floor record." The old Demo View switch is gone.
+Shop Floor (`mobile.html`) finds the crew row with `auth.uid()`. A leader sees the leader screens. Everyone else who is linked sees My Tasks Today. A login with no crew row sees a short "not linked" message, unless that login is admin or ops: those accounts keep the leader view. The old Demo View switch is gone.
+
+An admin can also press **Invite to app** on the same person editor. That calls `POST /api/invite`, which checks `is_admin()` with the caller's session, sends `inviteUserByEmail`, and stores the new user id on `shop_talent.auth_user_id`. The redirect is `SITE_URL` when set, otherwise the production host. The talent card shows Linked, Invited, or Not linked.
 
 Leaders can read the team's requests. Only `is_ops()` (which includes admins) can approve or deny.
 
@@ -20,11 +22,13 @@ Leaders can read the team's requests. Only `is_ops()` (which includes admins) ca
 
 On each task card in My Tasks Today and Shop Floor Tasks, **Need more time** opens a form: hours, a category (`ran_long`, `material_issue`, `rework`, `client_change`, `site_condition`, `other`), and a short reason. The button is highlighted when `actual_hours` is at least 80% of the assignment hours. The card shows the latest request status. A leader also sees the team's pending requests.
 
-The insert is allowed only for the signed-in person's own `talent_id`, and it starts as `pending`. A person can cancel their own pending request. They cannot set the review fields. That is enforced by `guard_time_extension_request()`, not only by the row policies.
+The insert trigger looks up `assignment_id`. Crew can file it only when that assignment is theirs. Admin and ops are exempt from that check. The trigger then writes `talent_id`, `task_id`, `project_id`, and `assigned_hours` from the assignment and task, so the client cannot pick a different job. A new row always starts `pending`.
+
+A person can cancel their own pending request, and that update may change only `status`. Approve and deny are not a normal update. `review_time_extension` sets `tenworks.time_review` for that transaction, the same way portal sign-off sets `tenworks.portal_sign`, and the guard allows `approved` or `denied` only while that flag is set.
 
 ## Reviewing
 
-The Shop and the Talent page each have a Requests panel with a pending count. Approve or deny calls `review_time_extension` (admin/ops only):
+The Shop and the Talent page each have a Requests panel with a pending count. Each row shows the crew member, the task, the project as `#id name` (projects use their id as the number), and the requested hours. Approve or deny calls `review_time_extension` (admin/ops only):
 
 - Deny stores the note.
 - Approve adds the approved hours onto `task_assignments.hours` and requires a cause of `internal` or `external`.
@@ -33,7 +37,7 @@ The Shop and the Talent page each have a Requests panel with a pending count. Ap
 
 ## Notifications
 
-After a request is saved, the Shop Floor page calls `POST /api/push`. After a review, the panel calls the same route for the requester. The route uses `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optional `VAPID_SUBJECT`. If those are unset, the route returns `{ skipped: true }` and the panels still work. Subscriptions live in `push_subscriptions` (own rows only, no anon). The route uses the existing `SUPABASE_SERVICE_ROLE_KEY`. It does not add `pg_net`, `pg_cron`, or a new key.
+After a request is saved, the Shop Floor page calls `POST /api/push` with the request id and `created`. After a review, the panel calls it with `reviewed`. The route writes the title and body from the stored row and only uses a path that starts with `/` and not `//`. The service worker refuses a notification link that is not on this origin. The route uses `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optional `VAPID_SUBJECT`. If those are unset, the route returns `{ skipped: true }` and the panels still work. Subscriptions live in `push_subscriptions` (own rows only, no anon). The route uses the existing `SUPABASE_SERVICE_ROLE_KEY`. It does not add `pg_net`, `pg_cron`, or a new key.
 
 Set the three VAPID variables on the Vercel project before expecting a phone notification. Browsers still have to allow notifications.
 

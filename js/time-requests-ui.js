@@ -1,4 +1,4 @@
-import { pendingCount, requestStatusLabel, TIME_REASON_CATEGORIES } from './time-extension.js';
+import { pendingCount, requestContextLabel, requestStatusLabel, TIME_REASON_CATEGORIES } from './time-extension.js';
 import { ensurePushSubscription, notifyTimeRequest } from './push-client.js';
 
 const CATEGORY_LABEL = Object.fromEntries(TIME_REASON_CATEGORIES);
@@ -19,13 +19,17 @@ export async function mountTimeRequests({ supabase, element, showModal, showToas
     const canReview = ops === true;
     const missing = requestRes.error && /does not exist|schema cache|time_extension_requests/i.test(requestRes.error.message || '');
     const requests = requestRes.error ? [] : (requestRes.data || []);
+    let context = { talent: new Map(), tasks: new Map(), projects: new Map() };
+    if (!missing && requests.length) {
+        try { context = await loadRequestContext(supabase, requests); } catch { /* the row still shows hours */ }
+    }
     const pending = pendingCount(requests);
     const badge = pending > 0
         ? `<span style="display:inline-block;min-width:1.4rem;padding:0 6px;border-radius:999px;background:var(--primary-gold,#d4af37);color:#1a1a1a;font-size:0.8rem;text-align:center;">${pending}</span>`
         : '';
     const rows = missing
         ? '<p style="padding:12px 16px;color:var(--text-dim);">Time requests will show here after the database update is applied.</p>'
-        : (requests.length ? requests.map((row) => requestRow(row, canReview)).join('') : '<p style="padding:12px 16px;color:var(--text-dim);">No requests yet.</p>');
+        : (requests.length ? requests.map((row) => requestRow(row, canReview, context)).join('') : '<p style="padding:12px 16px;color:var(--text-dim);">No requests yet.</p>');
     element.innerHTML = `
         <div class="section-card" style="margin-bottom: 20px;">
             <div class="section-card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
@@ -44,8 +48,42 @@ export async function mountTimeRequests({ supabase, element, showModal, showToas
     });
 }
 
-function requestRow(row, canReview) {
+async function loadRequestContext(supabase, requests) {
+    const talentIds = uniqueIds(requests.map((row) => row.talent_id));
+    const taskIds = uniqueIds(requests.map((row) => row.task_id));
+    const [talentRes, taskRes] = await Promise.all([
+        talentIds.length ? supabase.from('shop_talent').select('id, name').in('id', talentIds) : { data: [] },
+        taskIds.length ? supabase.from('project_tasks').select('id, name, project_id').in('id', taskIds) : { data: [] },
+    ]);
+    const tasks = taskRes.data || [];
+    const projectIds = uniqueIds([
+        ...requests.map((row) => row.project_id),
+        ...tasks.map((task) => task.project_id),
+    ]);
+    const projectRes = projectIds.length
+        ? await supabase.from('projects').select('id, name').in('id', projectIds)
+        : { data: [] };
+    return {
+        talent: new Map((talentRes.data || []).map((row) => [String(row.id), row])),
+        tasks: new Map(tasks.map((row) => [String(row.id), row])),
+        projects: new Map((projectRes.data || []).map((row) => [String(row.id), row])),
+    };
+}
+
+function uniqueIds(values) {
+    return [...new Set(values.filter((value) => value != null).map((value) => String(value)))];
+}
+
+function requestRow(row, canReview, context) {
     const pending = row.status === 'pending';
+    const task = context.tasks.get(String(row.task_id));
+    const project = context.projects.get(String(row.project_id)) || context.projects.get(String(task?.project_id));
+    const label = requestContextLabel({
+        request: row,
+        talent: context.talent.get(String(row.talent_id)),
+        task,
+        project,
+    });
     const actions = canReview && pending ? `
         <div style="display:flex;gap:8px;margin-top:8px;">
             <button type="button" class="btn-primary" data-decision="approve" data-id="${esc(row.id)}">Approve</button>
@@ -54,10 +92,12 @@ function requestRow(row, canReview) {
     return `
         <div class="time-request-row" style="padding:12px 16px;border-top:1px solid var(--border-color);">
             <div style="display:flex;justify-content:space-between;gap:12px;">
-                <strong>${esc(requestStatusLabel(row))}</strong>
-                <span style="color:var(--text-dim);font-size:0.85rem;">${esc(CATEGORY_LABEL[row.reason_category] || row.reason_category || '')}</span>
+                <strong>${esc(label.crew)} · ${esc(label.hours)}h</strong>
+                <span style="color:var(--text-dim);font-size:0.85rem;">${esc(requestStatusLabel(row))}</span>
             </div>
-            <div style="color:var(--text-medium);margin-top:4px;">${esc(row.reason || '')}</div>
+            <div style="margin-top:4px;">${esc(label.taskName)}</div>
+            <div style="color:var(--text-medium);margin-top:2px;">${esc(label.projectLabel)}</div>
+            <div style="color:var(--text-dim);margin-top:4px;">${esc(CATEGORY_LABEL[row.reason_category] || row.reason_category || '')}${row.reason ? ` · ${esc(row.reason)}` : ''}</div>
             ${row.review_note ? `<div style="color:var(--text-dim);margin-top:4px;">${esc(row.review_note)}</div>` : ''}
             ${actions}
         </div>
@@ -80,13 +120,7 @@ function openReview({ supabase, showModal, showToast, accessToken, request, deci
                 showToast?.(error.message, 'error');
                 return false;
             }
-            await notifyTimeRequest(accessToken, {
-                audience: 'user',
-                request_id: request.id,
-                title: 'Time request denied',
-                body: note || 'Your request for more time was denied.',
-                url: '/mobile.html',
-            });
+            await notifyTimeRequest(accessToken, { request_id: request.id, event: 'reviewed' });
             await reload();
         });
         return;
@@ -129,13 +163,7 @@ function openReview({ supabase, showModal, showToast, accessToken, request, deci
             showToast?.(error.message, 'error');
             return false;
         }
-        await notifyTimeRequest(accessToken, {
-            audience: 'user',
-            request_id: request.id,
-            title: 'Time request approved',
-            body: `${hours} hours were added.`,
-            url: '/mobile.html',
-        });
+        await notifyTimeRequest(accessToken, { request_id: request.id, event: 'reviewed' });
         await reload();
     });
 }

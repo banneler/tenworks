@@ -29,9 +29,29 @@ export function isReviewer(isAdmin, isOps) {
     return isAdmin === true || isOps === true;
 }
 
-export function crewMobileRole(talent) {
-    if (!talent) return { linked: false, isLeader: false };
-    return { linked: true, isLeader: talent.is_leader === true };
+export function crewMobileRole(talent, { isAdmin = false, isOps = false } = {}) {
+    if (talent) return { linked: true, isLeader: talent.is_leader === true, unlinkedMessage: false };
+    if (isAdmin === true || isOps === true) return { linked: false, isLeader: true, unlinkedMessage: false };
+    return { linked: false, isLeader: false, unlinkedMessage: true };
+}
+
+export function requestContextLabel({ request, talent, task, project } = {}) {
+    const crew = talent?.name || 'Crew';
+    const taskName = task?.name || 'Task';
+    const number = project?.id == null || project?.id === '' ? '' : `#${project.id}`;
+    const projectLabel = [number, project?.name || 'Project'].filter(Boolean).join(' ');
+    return {
+        crew,
+        taskName,
+        projectLabel,
+        hours: request?.requested_hours,
+    };
+}
+
+export function talentLoginStatus(person, login) {
+    if (!person?.auth_user_id) return 'Not linked';
+    if (login && !login.last_login) return 'Invited';
+    return 'Linked';
 }
 
 export function extraDaysForHours(hours) {

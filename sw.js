@@ -47,8 +47,20 @@ self.addEventListener('push', (event) => {
     event.waitUntil(self.registration.showNotification(data.title, { body: data.body, data }));
 });
 
+function sameOriginNotificationPath(url) {
+    if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//')) return null;
+    if (/[\s\\]/.test(url) || url.includes('://')) return null;
+    try {
+        const parsed = new URL(url, self.location.origin);
+        if (parsed.origin !== self.location.origin) return null;
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch (err) {
+        return null;
+    }
+}
+
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const url = event.notification.data?.url || '/mobile.html';
+    const url = sameOriginNotificationPath(event.notification.data?.url) || '/mobile.html';
     event.waitUntil(self.clients.openWindow(url));
 });

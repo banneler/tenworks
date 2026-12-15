@@ -135,13 +135,17 @@ async function loadData() {
         state.team = talent || [];
         
         state.talentRecord = state.team.find(t => t.auth_user_id && String(t.auth_user_id) === String(state.user.id)) || null;
-        const role = crewMobileRole(state.talentRecord);
+        const [adminRes, opsRes] = await Promise.all([
+            supabase.rpc('is_admin'),
+            supabase.rpc('is_ops'),
+        ]);
+        const role = crewMobileRole(state.talentRecord, { isAdmin: adminRes.data === true, isOps: opsRes.data === true });
         state.isLeader = role.isLeader;
         const roleLabel = document.getElementById('mobile-role-label');
         if (roleLabel) {
-            roleLabel.textContent = role.linked
-                ? (role.isLeader ? 'Leader' : 'Laborer')
-                : 'This login is not linked to a crew member. Ask an admin to link it on the Talent page.';
+            roleLabel.textContent = role.unlinkedMessage
+                ? 'This login is not linked to a crew member. Ask an admin to link it on the Talent page.'
+                : (role.isLeader ? 'Leader' : 'Laborer');
         }
 
         // 2. Fetch Tasks & Assignments for Today
@@ -709,13 +713,7 @@ window.openNeedMoreTime = (assignmentId) => {
         }).select('id').single();
         if (error) { alert(error.message); return; }
         modal.classList.add('hidden');
-        await notifyTimeRequest(state.accessToken, {
-            audience: 'admins',
-            request_id: data.id,
-            title: 'More time requested',
-            body: `${state.talentRecord.name} asked for ${requestedHours}h`,
-            url: '/shop.html',
-        });
+        await notifyTimeRequest(state.accessToken, { request_id: data.id, event: 'created' });
         await loadData();
     };
 };

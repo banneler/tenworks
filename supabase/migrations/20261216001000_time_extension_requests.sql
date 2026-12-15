@@ -155,9 +155,14 @@ create policy "Crew insert own time request"
   for insert
   to authenticated
   with check (
-    talent_id = public.current_talent_id()
-    and requested_by = (select auth.uid())
-    and status = 'pending'
+    status = 'pending'
+    and (
+      coalesce(public.is_ops(), false)
+      or (
+        talent_id = public.current_talent_id()
+        and requested_by = (select auth.uid())
+      )
+    )
   );
 
 drop policy if exists "Read own or ops time requests" on public.time_extension_requests;
@@ -209,17 +214,29 @@ set search_path = public
 as $$
 declare
   ops boolean := coalesce(public.is_ops(), false);
+  reviewing boolean := current_setting('tenworks.time_review', true) = '1';
+  assignment record;
 begin
-  if ops then
-    return new;
-  end if;
   if tg_op = 'INSERT' then
-    if new.talent_id is distinct from public.current_talent_id() then
-      raise exception 'You can only request time for yourself';
+    select a.task_id, a.talent_id, a.hours, t.project_id, t.estimated_hours
+      into assignment
+    from public.task_assignments a
+    left join public.project_tasks t on t.id = a.task_id
+    where a.id = new.assignment_id;
+    if not found or assignment.talent_id is null then
+      raise exception 'That assignment was not found';
     end if;
-    if new.status is distinct from 'pending' then
-      raise exception 'A new request starts pending';
+    if not ops and assignment.talent_id is distinct from public.current_talent_id() then
+      raise exception 'You can only request time for your own assignment';
     end if;
+    new.talent_id := assignment.talent_id;
+    new.task_id := assignment.task_id;
+    new.project_id := assignment.project_id;
+    new.assigned_hours := coalesce(assignment.hours, assignment.estimated_hours);
+    if new.requested_by is null or not ops then
+      new.requested_by := auth.uid();
+    end if;
+    new.status := 'pending';
     new.reviewed_by := null;
     new.reviewed_at := null;
     new.review_note := null;
@@ -228,20 +245,28 @@ begin
     new.change_order_id := null;
     return new;
   end if;
+
   if tg_op = 'UPDATE' then
+    if reviewing then
+      if not ops then
+        raise exception 'Only admin or ops can review a time request';
+      end if;
+      return new;
+    end if;
+    if new.status is distinct from old.status and new.status in ('approved', 'denied') then
+      raise exception 'Approve and deny go through review';
+    end if;
+    if ops then
+      return new;
+    end if;
     if old.talent_id is distinct from public.current_talent_id() then
       raise exception 'You can only change your own request';
     end if;
     if not (old.status = 'pending' and new.status = 'cancelled') then
       raise exception 'You can only cancel your own pending request';
     end if;
-    if new.reviewed_by is distinct from old.reviewed_by
-       or new.reviewed_at is distinct from old.reviewed_at
-       or new.review_note is distinct from old.review_note
-       or new.approved_hours is distinct from old.approved_hours
-       or new.cause is distinct from old.cause
-       or new.change_order_id is distinct from old.change_order_id then
-      raise exception 'Review fields are set by an admin';
+    if (to_jsonb(new) - 'status') is distinct from (to_jsonb(old) - 'status') then
+      raise exception 'A cancel can change only the status';
     end if;
   end if;
   return new;
@@ -280,6 +305,8 @@ begin
   if p_decision not in ('approve', 'deny') then
     raise exception 'Choose approve or deny';
   end if;
+
+  perform set_config('tenworks.time_review', '1', true);
 
   select * into rec from public.time_extension_requests where id = p_request_id for update;
   if rec.id is null then
