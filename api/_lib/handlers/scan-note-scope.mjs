@@ -1,8 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { env } from '../env.mjs';
 import { json } from '../http.mjs';
-import { noteScanBuckets, scanStoredNote } from '../scope-scan.mjs';
-import { takeRateSlot } from '../../js/scope-flags.js';
+import { scanStoredNote } from '../scope-scan.mjs';
 
 export default async function handler(req) {
     const header = req.headers.get('Authorization') || '';
@@ -13,9 +12,6 @@ export default async function handler(req) {
     const { data: authData } = await userClient.auth.getUser();
     const userId = authData?.user?.id;
     if (!userId) return json({ error: 'Unauthorized' }, 401);
-    if (!takeRateSlot(noteScanBuckets(), userId, Date.now())) {
-        return json({ error: 'Too many note scans. Try again later.' }, 429);
-    }
 
     let body;
     try { body = await req.json(); } catch { return json({ error: 'Invalid JSON body' }, 400); }
@@ -41,7 +37,8 @@ export default async function handler(req) {
         auth: { persistSession: false },
     });
     try {
-        const result = await scanStoredNote(admin, { note, baseline, allowModel: true });
+        const result = await scanStoredNote(admin, { note, baseline, allowModel: true, userId, enforceRateLimit: true });
+        if (result.limited) return json({ error: 'Too many note scans. Try again later.' }, 429);
         return json(result);
     } catch (error) {
         return json({ error: error?.message || 'Note scan failed' }, 500);

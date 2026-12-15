@@ -196,3 +196,83 @@ end $$;
 
 revoke all on function public.backfill_project_scope_baselines() from public, anon;
 grant execute on function public.backfill_project_scope_baselines() to authenticated;
+
+-- Server-only scan log. Authenticated grants match the usual table list, but
+-- there is no policy, so a signed-in user cannot read or write these rows.
+-- EXCEPTION: no grant to anon.
+create table if not exists public.scope_note_scans (
+  note_id text primary key,
+  project_id integer not null references public.projects (id) on delete cascade,
+  content_hash text not null,
+  scanned_at timestamptz not null default now(),
+  verdict text,
+  confidence numeric,
+  outcome text not null,
+  constraint scope_note_scans_outcome_check check (outcome in ('ok', 'invalid_json', 'skipped_no_baseline')),
+  constraint scope_note_scans_verdict_check check (verdict is null or verdict in ('yes', 'no', 'unclear')),
+  constraint scope_note_scans_confidence_check check (confidence is null or (confidence >= 0 and confidence <= 1))
+);
+
+create table if not exists public.scope_scan_attempts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  attempted_at timestamptz not null default now()
+);
+
+create index if not exists scope_scan_attempts_user_idx
+  on public.scope_scan_attempts (user_id, attempted_at desc);
+
+alter table public.scope_note_scans enable row level security;
+alter table public.scope_scan_attempts enable row level security;
+
+revoke all on table public.scope_note_scans from public, anon;
+revoke all on table public.scope_scan_attempts from public, anon;
+grant select, insert, update, delete on table public.scope_note_scans to authenticated;
+grant all on table public.scope_note_scans to service_role;
+grant select, insert, update, delete on table public.scope_scan_attempts to authenticated;
+grant all on table public.scope_scan_attempts to service_role;
+
+create or replace function public.draft_scope_change_order(p_flag_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  flag public.scope_flags%rowtype;
+  new_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in required';
+  end if;
+  select * into flag from public.scope_flags where id = p_flag_id for update;
+  if not found then
+    raise exception 'Flag was not found';
+  end if;
+  if flag.change_order_id is not null then
+    return flag.change_order_id;
+  end if;
+  if flag.status not in ('open', 'reviewed') then
+    raise exception 'That flag is already closed';
+  end if;
+  insert into public.project_change_orders (project_id, description, reason, amount, cause, status)
+  values (
+    flag.project_id,
+    'Possible scope change',
+    coalesce(nullif(btrim(coalesce(flag.reason, '')), ''), nullif(btrim(coalesce(flag.suggested_action, '')), ''), 'A project note may be outside the baseline.'),
+    0,
+    'external',
+    'draft'
+  )
+  returning id into new_id;
+  update public.scope_flags
+  set status = 'co_drafted',
+      change_order_id = new_id,
+      reviewed_by = auth.uid(),
+      reviewed_at = now()
+  where id = flag.id;
+  return new_id;
+end $$;
+
+revoke all on function public.draft_scope_change_order(uuid) from public, anon;
+grant execute on function public.draft_scope_change_order(uuid) to authenticated;

@@ -62,13 +62,15 @@ export function validateScopeScan(input) {
         try { data = JSON.parse(input); } catch { return { ok: false, error: 'invalid json' }; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'invalid json' };
-    const verdict = String(data.in_scope || '').trim().toLowerCase();
-    const confidence = Number(data.confidence);
-    if (!VERDICTS.has(verdict)) return { ok: false, error: 'verdict' };
-    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) return { ok: false, error: 'confidence' };
+    if (typeof data.in_scope !== 'string' || !VERDICTS.has(data.in_scope)) return { ok: false, error: 'verdict' };
+    if (typeof data.confidence !== 'number' || !Number.isFinite(data.confidence) || data.confidence < 0 || data.confidence > 1) {
+        return { ok: false, error: 'confidence' };
+    }
     if (typeof data.quoted_evidence !== 'string') return { ok: false, error: 'evidence' };
     if (typeof data.reason !== 'string' || !data.reason.trim()) return { ok: false, error: 'reason' };
     if (typeof data.suggested_action !== 'string') return { ok: false, error: 'action' };
+    const verdict = data.in_scope;
+    const confidence = data.confidence;
     return {
         ok: true,
         value: {
@@ -106,16 +108,13 @@ export function notesNeedingScan(notes, scannedSourceIds, sinceIso) {
     });
 }
 
-export function takeRateSlot(buckets, userId, nowMs, { limit = 20, windowMs = 60 * 60 * 1000 } = {}) {
-    if (!userId) return false;
-    const fresh = (buckets.get(userId) || []).filter((stamp) => nowMs - stamp < windowMs);
-    if (fresh.length >= limit) {
-        buckets.set(userId, fresh);
-        return false;
-    }
-    fresh.push(nowMs);
-    buckets.set(userId, fresh);
-    return true;
+export function rateLimitAllows(attemptCount, limit = 20) {
+    return Number(attemptCount) < limit;
+}
+
+export function noteNeedsRescan(previous, contentHash) {
+    if (!previous) return true;
+    return previous.content_hash !== contentHash;
 }
 
 export function scopeScanPrompt(note, baseline) {

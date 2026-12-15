@@ -14,6 +14,7 @@ import {
     hideGlobalLoader,
     invokeApi
 } from './shared_constants.js';
+import { buildScopeBaseline } from './scope-flags.js';
 import { openSharedProjectLaunchModal } from './project_launch_shared.js';
 import {
     changeOrderStatusLabel,
@@ -976,7 +977,7 @@ function renderLogs() {
         </div>
     `}).join('');
     list.querySelectorAll('[data-flag-draft]').forEach((button) => {
-        button.addEventListener('click', () => draftChangeOrderFromFlag(button.dataset.flagDraft));
+        button.addEventListener('click', () => draftChangeOrderFromFlag(button.dataset.flagDraft, button));
     });
     list.querySelectorAll('[data-flag-dismiss]').forEach((button) => {
         button.addEventListener('click', () => dismissScopeFlag(button.dataset.flagDismiss));
@@ -1212,26 +1213,16 @@ async function dismissScopeFlag(flagId) {
     await loadProjectDetails(state.currentProject.id);
 }
 
-async function draftChangeOrderFromFlag(flagId) {
-    const flag = (state.scopeFlags || []).find((row) => String(row.id) === String(flagId));
-    if (!flag || !state.currentProject) return;
-    const { data, error } = await supabase.from('project_change_orders').insert({
-        project_id: state.currentProject.id,
-        description: 'Possible scope change',
-        reason: flag.reason || flag.suggested_action || 'A project note may be outside the baseline.',
-        amount: 0,
-        cause: 'external',
-        status: 'draft',
-    }).select('id').single();
-    if (error) { showToast(error.message, 'error'); return; }
-    const { error: flagError } = await supabase.from('scope_flags').update({
-        status: 'co_drafted',
-        change_order_id: data.id,
-        reviewed_by: state.currentUser?.id || null,
-        reviewed_at: new Date().toISOString(),
-    }).eq('id', flag.id);
-    if (flagError) { showToast(flagError.message, 'error'); return; }
-    showToast('Draft change order created.');
+async function draftChangeOrderFromFlag(flagId, button) {
+    if (!state.currentProject) return;
+    if (button) button.disabled = true;
+    const { data, error } = await supabase.rpc('draft_scope_change_order', { p_flag_id: flagId });
+    if (error) {
+        if (button) button.disabled = false;
+        showToast(error.message, 'error');
+        return;
+    }
+    showToast(data ? 'Draft change order ready.' : 'Draft change order created.');
     await loadProjectDetails(state.currentProject.id);
 }
 
@@ -1591,6 +1582,19 @@ async function saveProjectDetail() {
         })));
         if (logError) showToast('Date saved, but the change log failed: ' + logError.message, 'error');
     }
+    if (!state.scopeBaseline && String(newScope || '').trim()) {
+        const baseline = buildScopeBaseline({
+            projectId: project.id,
+            description: newScope,
+            userId: state.currentUser?.id || null,
+        });
+        if (baseline) {
+            const { error: baselineError } = await supabase.from('project_scope_baselines').insert(baseline);
+            if (baselineError && !/schema cache|does not exist|project_scope_baselines/i.test(baselineError.message || '')) {
+                showToast('Project saved. The scope baseline was not saved: ' + baselineError.message, 'error');
+            }
+        }
+    }
     if (newScope !== (project.description || '')) await createSystemNote(`Updated Scope: ${newScope}`);
     if (dateChanges.some(change => change.field === 'end_date')) {
         const due = dateChanges.find(change => change.field === 'end_date');
@@ -1713,6 +1717,10 @@ async function openNewProjectModal() {
             <label>Start date</label>
             <input type="date" id="new-project-start" class="form-control" value="${today}">
         </div>
+        <div class="form-group">
+            <label>Description</label>
+            <textarea id="new-project-description" class="form-control" rows="3" placeholder="Scope of the work"></textarea>
+        </div>
     `, async () => {
         const confirmBtn = document.getElementById('modal-confirm-btn');
         const release = () => {
@@ -1728,6 +1736,7 @@ async function openNewProjectModal() {
         const templateId = document.getElementById('new-project-template')?.value || 'blank';
         const startValue = document.getElementById('new-project-start')?.value || today;
         const value = parseFloat(document.getElementById('new-project-value')?.value) || 0;
+        const description = document.getElementById('new-project-description')?.value?.trim() || '';
         const tasks = templateId && templateId !== 'blank'
             ? (templateTasks || []).filter(task => String(task.template_id) === String(templateId)).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
             : [];
@@ -1747,6 +1756,7 @@ async function openNewProjectModal() {
             start_date: startValue,
             end_date: endDate,
             project_value: value,
+            description: description || null,
             status: 'Pre-Production',
             client_summary: null,
             client_summary_updated_at: null
@@ -1758,6 +1768,17 @@ async function openNewProjectModal() {
         const projectId = projectRows?.[0]?.id;
         if (!projectId) { release(); showToast('Project creation failed: missing inserted id.', 'error'); return false; }
         try { sessionStorage.setItem('tw-show-project', String(projectId)); } catch (_) {}
+        const baseline = buildScopeBaseline({
+            projectId,
+            description,
+            userId: state.currentUser?.id || null,
+        });
+        if (baseline) {
+            const { error: baselineError } = await supabase.from('project_scope_baselines').insert(baseline);
+            if (baselineError && !/schema cache|does not exist|project_scope_baselines/i.test(baselineError.message || '')) {
+                showToast('Project created. The scope baseline was not saved: ' + baselineError.message, 'error');
+            }
+        }
 
         let prevTaskId = null;
         for (const task of scheduled) {

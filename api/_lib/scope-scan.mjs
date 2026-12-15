@@ -1,29 +1,57 @@
 import { env, geminiUrl } from './env.mjs';
+import { noteContentHash } from './note-hash.mjs';
 import { readGeminiText } from './gemini-result.mjs';
 import {
     baselineHasText,
-    notesNeedingScan,
+    noteNeedsRescan,
+    rateLimitAllows,
     scopeScanPrompt,
     shouldStoreScopeFlag,
     validateScopeScan,
 } from '../../js/scope-flags.js';
 
-const scanBuckets = new Map();
+const HOUR_MS = 60 * 60 * 1000;
 
-export function noteScanBuckets() {
-    return scanBuckets;
+async function recordScan(admin, row) {
+    const { error } = await admin.from('scope_note_scans').upsert(row, { onConflict: 'note_id' });
+    if (error) throw error;
 }
 
-export async function scanStoredNote(admin, { note, baseline, allowModel = true }) {
-    if (!baselineHasText(baseline)) return { skipped: 'no_baseline' };
-    const { data: existing } = await admin
-        .from('scope_flags')
-        .select('id, status, verdict')
-        .eq('source_type', 'note')
-        .eq('source_id', String(note.id))
+export async function scanStoredNote(admin, { note, baseline, allowModel = true, userId = null, enforceRateLimit = false }) {
+    const contentHash = noteContentHash(note.content);
+    const noteId = String(note.id);
+    const { data: previous } = await admin
+        .from('scope_note_scans')
+        .select('note_id, content_hash, outcome, verdict')
+        .eq('note_id', noteId)
         .maybeSingle();
-    if (existing) return { skipped: 'already_scanned', flag: existing };
+    if (!noteNeedsRescan(previous, contentHash)) return { skipped: 'unchanged' };
+    if (!baselineHasText(baseline)) {
+        await recordScan(admin, {
+            note_id: noteId,
+            project_id: note.project_id,
+            content_hash: contentHash,
+            scanned_at: new Date().toISOString(),
+            verdict: null,
+            confidence: null,
+            outcome: 'skipped_no_baseline',
+        });
+        return { skipped: 'no_baseline' };
+    }
     if (!allowModel || !env('GEMINI_API_KEY')) return { skipped: 'no_model' };
+    if (enforceRateLimit) {
+        if (!userId) return { limited: true };
+        const since = new Date(Date.now() - HOUR_MS).toISOString();
+        const { count, error: countError } = await admin
+            .from('scope_scan_attempts')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .gte('attempted_at', since);
+        if (countError) throw countError;
+        if (!rateLimitAllows(count || 0)) return { limited: true };
+        const { error: attemptError } = await admin.from('scope_scan_attempts').insert({ user_id: userId });
+        if (attemptError) throw attemptError;
+    }
 
     const response = await fetch(geminiUrl(env('GEMINI_API_KEY')), {
         method: 'POST',
@@ -36,12 +64,32 @@ export async function scanStoredNote(admin, { note, baseline, allowModel = true 
     const read = await readGeminiText(response);
     if (!read.ok) return { skipped: 'unavailable' };
     const parsed = validateScopeScan(read.text);
-    if (!parsed.ok) return { skipped: 'invalid_json', error: parsed.error };
-    if (!shouldStoreScopeFlag(parsed.value)) return { skipped: 'in_scope', verdict: parsed.value.verdict };
+    if (!parsed.ok) {
+        await recordScan(admin, {
+            note_id: noteId,
+            project_id: note.project_id,
+            content_hash: contentHash,
+            scanned_at: new Date().toISOString(),
+            verdict: null,
+            confidence: null,
+            outcome: 'invalid_json',
+        });
+        return { skipped: 'invalid_json', error: parsed.error };
+    }
+    await recordScan(admin, {
+        note_id: noteId,
+        project_id: note.project_id,
+        content_hash: contentHash,
+        scanned_at: new Date().toISOString(),
+        verdict: parsed.value.verdict,
+        confidence: parsed.value.confidence,
+        outcome: 'ok',
+    });
+    if (!shouldStoreScopeFlag(parsed.value)) return { stored: false, verdict: parsed.value.verdict };
     const { data, error } = await admin.from('scope_flags').insert({
         project_id: note.project_id,
         source_type: 'note',
-        source_id: String(note.id),
+        source_id: noteId,
         verdict: parsed.value.verdict,
         confidence: parsed.value.confidence,
         evidence: parsed.value.evidence,
@@ -50,7 +98,7 @@ export async function scanStoredNote(admin, { note, baseline, allowModel = true 
         status: 'open',
     }).select('id, project_id, source_type, source_id, verdict, reason, status, change_order_id').single();
     if (error) {
-        if (/duplicate|unique/i.test(error.message || '')) return { skipped: 'already_scanned' };
+        if (/duplicate|unique/i.test(error.message || '')) return { stored: false, skipped: 'already_flagged', verdict: parsed.value.verdict };
         throw error;
     }
     return { stored: true, flag: data };
@@ -72,19 +120,13 @@ export async function scanRecentUnseenNotes(admin) {
         .order('created_at', { ascending: true })
         .limit(20);
     if (error) throw error;
-    const ids = (notes || []).map((note) => String(note.id));
-    const { data: scanned } = ids.length
-        ? await admin.from('scope_flags').select('source_id').eq('source_type', 'note').in('source_id', ids)
-        : { data: [] };
-    const pending = notesNeedingScan(notes || [], (scanned || []).map((row) => row.source_id), since);
     let stored = 0;
-    for (const note of pending) {
+    for (const note of notes || []) {
         const { data: baseline } = await admin
             .from('project_scope_baselines')
             .select('scope_text, exclusions_text, deliverables_text')
             .eq('project_id', note.project_id)
             .maybeSingle();
-        if (!baselineHasText(baseline)) continue;
         const result = await scanStoredNote(admin, { note, baseline, allowModel: true });
         if (result.stored) stored += 1;
     }
