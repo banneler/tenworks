@@ -12,6 +12,7 @@ import {
     showToast
 } from './shared_constants.js';
 import { projectNeedsClientSummary } from './client-summary.js';
+import { mountTimeRequests } from './time-requests-ui.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -62,6 +63,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         
         renderDashboard();
+        void mountTimeRequests({
+            supabase,
+            element: document.getElementById('time-requests-panel'),
+            showModal,
+            showToast,
+            accessToken: state.accessToken,
+            userId: state.currentUser?.id,
+        });
     }
 
     function renderDashboard() {
@@ -268,6 +277,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             return;
         }
         state.currentUser = session.user;
+        state.accessToken = session.access_token || '';
 
         runWhenNavReady(() => {
             setupUserMenuAndAuth(supabase, state);

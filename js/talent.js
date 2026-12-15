@@ -7,8 +7,11 @@ import {
     loadSVGs,
     setupGlobalSearch,
     runWhenNavReady,
-    hideGlobalLoader
+    hideGlobalLoader,
+    showToast
 } from './shared_constants.js';
+import { mountTimeRequests } from './time-requests-ui.js';
+import { talentLoginStatus } from './time-extension.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -44,8 +47,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         filterTradeId: null,
         filterProjectId: null,
         filterProjectName: null,
-        lastLoadedAt: null
+        lastLoadedAt: null,
+        isAdmin: false,
+        accessToken: '',
+        logins: []
     };
+    const sessionRes = await supabase.auth.getSession();
+    state.accessToken = sessionRes.data?.session?.access_token || '';
+    const adminRes = await supabase.rpc('is_admin');
+    state.isAdmin = adminRes.data === true;
+    if (state.isAdmin) {
+        const { data: logins } = await supabase.rpc('admin_users_list');
+        state.logins = logins || [];
+    }
 
     function showStalenessBanner() {
         const el = document.getElementById('data-staleness-banner');
@@ -161,6 +175,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         recalcStagingLane(); 
         populateFilterDropdown();
         renderMatrix();
+        void mountTimeRequests({
+            supabase,
+            element: document.getElementById('time-requests-panel'),
+            showModal,
+            showToast,
+            accessToken: state.accessToken,
+            userId: user.id,
+        });
     }
 
     function recalcStagingLane() {
@@ -347,10 +369,12 @@ document.addEventListener("DOMContentLoaded", async () => {
                 const t = state.trades.find(tr => tr.id === s.trade_id); return t ? t.name : '';
             }).join(', ');
 
+            const login = state.logins.find((row) => String(row.user_id) === String(person.auth_user_id));
+            const loginStatus = talentLoginStatus(person, login);
             sidebarItem.innerHTML = `
                 <div class="talent-avatar-pill">${getInitials(person.name)}</div>
                 <div class="talent-person-meta">
-                    <div class="talent-name-clickable talent-name-strong">${person.name}</div>
+                    <div class="talent-name-clickable talent-name-strong">${person.name} <span style="font-size:0.7rem;font-weight:500;color:var(--text-dim);">${loginStatus}</span></div>
                     <div class="talent-skills-summary">${personSkills || 'No Skills'}</div>
                 </div>`;
             sidebarItem.querySelector('.talent-name-clickable').addEventListener('click', () => openSkillsModal(person));
@@ -682,6 +706,19 @@ document.addEventListener("DOMContentLoaded", async () => {
                 </button>
             `;
         }).join('');
+        const loginFields = state.isAdmin ? `
+            <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border-color);">
+                <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+                    <input id="talent-is-leader" type="checkbox" ${person.is_leader ? 'checked' : ''}> Leader
+                </label>
+                <div class="talent-modal-intro">Link a login. Pick an email, paste one, or invite them.</div>
+                <div id="talent-login-status" style="margin-bottom:8px;color:var(--text-dim);">${escapeHtml(talentLoginStatus(person, state.logins.find((row) => String(row.user_id) === String(person.auth_user_id))))}</div>
+                <select id="talent-login-select" class="form-control" style="margin-bottom:8px;">
+                    <option value="">${person.auth_user_id ? 'Keep the current link' : 'Not linked'}</option>
+                </select>
+                <input id="talent-login-email" class="form-control" type="email" placeholder="name@company.com">
+                <button type="button" id="talent-invite-btn" class="btn-secondary" style="margin-top:8px;">Invite to app</button>
+            </div>` : '';
         const modalBodyEl = showModal(
             `Manage Skills: ${person.name}`,
             `
@@ -690,11 +727,26 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <div id="skills-checklist-container" class="talent-skills-grid">
                         ${skillPills || '<div class="talent-modal-empty">No trades found.</div>'}
                     </div>
+                    ${loginFields}
                 </div>
             `,
             async () => {
                 const container = document.getElementById('skills-checklist-container');
                 if (!container) return false;
+                if (state.isAdmin) {
+                    const isLeader = document.getElementById('talent-is-leader')?.checked === true;
+                    const { error: roleError } = await supabase.from('shop_talent').update({ is_leader: isLeader }).eq('id', person.id);
+                    if (roleError) { showToast(roleError.message, 'error'); return false; }
+                    const email = (document.getElementById('talent-login-email')?.value || '').trim();
+                    const picked = document.getElementById('talent-login-select')?.value || '';
+                    if (email) {
+                        const { error } = await supabase.rpc('admin_link_crew_by_email', { p_talent_id: person.id, p_email: email });
+                        if (error) { showToast(error.message, 'error'); return false; }
+                    } else if (picked) {
+                        const { error } = await supabase.from('shop_talent').update({ auth_user_id: picked }).eq('id', person.id);
+                        if (error) { showToast(error.message, 'error'); return false; }
+                    }
+                }
                 const selectedTradeIds = Array.from(container.querySelectorAll('.talent-skill-pill.active'))
                     .map(el => parseInt(el.dataset.tradeId, 10))
                     .filter(Number.isFinite);
@@ -708,6 +760,43 @@ document.addEventListener("DOMContentLoaded", async () => {
                 return true;
             }
         );
+        if (state.isAdmin) {
+            document.getElementById('talent-invite-btn')?.addEventListener('click', async () => {
+                const email = (document.getElementById('talent-login-email')?.value || '').trim();
+                if (!email) { showToast('Enter an email to invite.', 'error'); return; }
+                const button = document.getElementById('talent-invite-btn');
+                if (button) button.disabled = true;
+                try {
+                    const res = await fetch('/api/invite', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${state.accessToken}`,
+                        },
+                        body: JSON.stringify({ talent_id: person.id, email }),
+                    });
+                    const payload = await res.json().catch(() => ({}));
+                    if (!res.ok) { showToast(payload.error || 'Invite failed.', 'error'); return; }
+                    showToast('Invite sent.');
+                    hideModal();
+                    const { data: logins } = await supabase.rpc('admin_users_list');
+                    state.logins = logins || [];
+                    loadTalentData();
+                } finally {
+                    if (button) button.disabled = false;
+                }
+            });
+            supabase.rpc('admin_users_list').then(({ data }) => {
+                const select = document.getElementById('talent-login-select');
+                if (!select || !data) return;
+                const options = data.map((login) => {
+                    const selected = String(login.user_id) === String(person.auth_user_id) ? 'selected' : '';
+                    const label = login.email || login.full_name || login.user_id;
+                    return `<option value="${escapeHtml(login.user_id)}" ${selected}>${escapeHtml(label)}</option>`;
+                }).join('');
+                select.insertAdjacentHTML('beforeend', options);
+            });
+        }
 
         if (modalBodyEl) {
             const container = modalBodyEl.querySelector('#skills-checklist-container');
