@@ -54,6 +54,37 @@ describe('project date changes', () => {
     });
 });
 
+describe('change order lock hardening', () => {
+    const sql = readFileSync(new URL('../../supabase/migrations/20261215234500_change_order_lock_hardening.sql', import.meta.url), 'utf8');
+
+    it('requires an admin to leave approved or sent_to_client, except portal sign-off', () => {
+        assert.match(sql, /old\.status in \('approved', 'sent_to_client'\)/);
+        assert.match(sql, /Only an admin can change an approved change order/);
+        assert.match(sql, /old\.status = 'sent_to_client'/);
+        assert.match(sql, /new\.status in \('client_approved', 'client_rejected'\)/);
+        assert.match(sql, /portal_sign/);
+        assert.match(sql, /Client sign-off is only accepted from the customer portal/);
+    });
+
+    it('locks description, reason, cause, cost, and schedule impact after approval', () => {
+        assert.match(sql, /new\.description is distinct from old\.description/);
+        assert.match(sql, /new\.reason is distinct from old\.reason/);
+        assert.match(sql, /new\.cause is distinct from old\.cause/);
+        assert.match(sql, /new\.amount is distinct from old\.amount/);
+        assert.match(sql, /new\.schedule_impact_days is distinct from old\.schedule_impact_days/);
+        assert.match(sql, /old\.status in \('approved', 'sent_to_client', 'client_approved', 'client_rejected'\)/);
+        assert.match(sql, /Only an admin can edit a change order after approval/);
+    });
+
+    it('lets a non-admin delete only a draft or a request for approval', () => {
+        assert.match(sql, /guard_change_order_delete/);
+        assert.match(sql, /before delete on public\.project_change_orders/);
+        assert.match(sql, /old\.status not in \('draft', 'pending', 'pending_approval'\)/);
+        assert.match(sql, /Only an admin can delete an approved change order/);
+        assert.match(sql, /public\.is_admin\(\)/);
+    });
+});
+
 describe('change order approval hardening', () => {
     const sql = readFileSync(new URL('../../supabase/migrations/20261215233000_change_order_approval_hardening.sql', import.meta.url), 'utf8');
 
