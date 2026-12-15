@@ -110,9 +110,10 @@
         .gantt-sidebar, .gantt-timeline { min-height: 0; }
         .gantt-sidebar { background: rgba(255,255,255,0.02); border-right: 1px solid rgba(255,255,255,0.1); overflow: hidden; }
         .gantt-timeline { position: relative; overflow: hidden; background: rgba(0,0,0,0.2); }
-        .tv-row { height: 70px; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; justify-content: center; padding-left: 15px; }
-        .tv-row-header { font-family: 'Rajdhani'; font-size: 1.1rem; font-weight: 700; color: white; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .tv-row-sub { font-family: 'Inter'; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+        .tv-row { min-height: 44px; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; justify-content: center; padding-left: 15px; box-sizing: border-box; overflow: hidden; }
+        .tv-row-header { font-family: 'Rajdhani'; font-size: 1rem; line-height: 1.15; font-weight: 700; color: white; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tv-row-sub { font-family: 'Inter'; font-size: 0.72rem; line-height: 1.15; text-transform: uppercase; letter-spacing: 1px; margin-top: 1px; }
+        .tv-gantt-more { height: 28px; display: flex; align-items: center; padding-left: 15px; color: #888; font-family: 'Rajdhani', sans-serif; font-size: 0.85rem; letter-spacing: 0.04em; }
 
         /* 5. MATRIX (Shift View) */
         .tv-matrix-wrapper {
