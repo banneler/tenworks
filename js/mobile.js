@@ -1,4 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, hideGlobalLoader } from './shared_constants.js';
+import { groupLeaderTaskCards } from './mobile-tasks.js';
 
 console.log("Mobile JS starting...");
 
@@ -73,12 +74,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             menu.innerHTML = `
                 <div style="margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
                     <label style="display:block; margin-bottom:5px; font-size: 0.8rem; color: var(--text-dim);">Demo View</label>
-                    <select id="mobile-demo-role" class="mobile-input" style="padding: 4px 8px; font-size: 0.9rem;">
+                    <select id="mobile-demo-role" class="mobile-input mobile-select" style="color-scheme: dark; background-color: #121212; color: #f4f4f5;">
                         <option value="leader" ${currentRole === 'leader' ? 'selected' : ''}>Leader View</option>
                         <option value="laborer" ${currentRole === 'laborer' ? 'selected' : ''}>Laborer View</option>
                     </select>
                 </div>
-                <button id="mobile-logout-btn" style="width: 100%; background: none; border: none; color: var(--danger-red); text-align: left; padding: 5px 0; font-size: 1rem; cursor: pointer;">
+                <button id="mobile-logout-btn" class="mobile-logout-btn" style="width: 100%; background: none; border: none; color: var(--danger-red); text-align: left; font-size: 1rem; cursor: pointer;">
                     <i class="fas fa-sign-out-alt"></i> Log Out
                 </button>
             `;
@@ -256,7 +257,7 @@ function getPendingBomForProject(projectId) {
     return (state.bom || []).filter(b => String(b.project_id) === String(projectId) && b.status !== 'Pulled');
 }
 
-function renderMaterialsStrip(projectId) {
+function renderMaterialsStrip(projectId, { collapsed = false } = {}) {
     const lines = getPendingBomForProject(projectId);
     if (!lines.length) {
         return `<div class="mobile-materials-strip" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-color);"><div style="font-size:0.75rem;color:var(--text-dim);">Materials: none pending</div></div>`;
@@ -276,11 +277,22 @@ function renderMaterialsStrip(projectId) {
             <button class="mobile-btn mobile-btn-secondary" style="padding:4px 8px;font-size:0.75rem;flex-shrink:0;" onclick="window.markBomPulled(${b.id})">Mark Pulled</button>
         </div>`;
     }).join('');
+    const body = `<div class="mobile-materials-body${collapsed ? ' hidden' : ''}">${rows}</div>`;
+    const heading = collapsed
+        ? `<button type="button" class="mobile-materials-toggle" aria-expanded="false" onclick="window.toggleTaskMaterials(this)">Materials (${lines.length})</button>`
+        : `<div style="font-size:0.75rem;color:var(--primary-gold);font-weight:600;letter-spacing:0.04em;">MATERIALS</div>`;
     return `<div class="mobile-materials-strip" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-color);">
-        <div style="font-size:0.75rem;color:var(--primary-gold);font-weight:600;letter-spacing:0.04em;">MATERIALS</div>
-        ${rows}
+        ${heading}
+        ${body}
     </div>`;
 }
+
+window.toggleTaskMaterials = (button) => {
+    const body = button?.nextElementSibling;
+    if (!body) return;
+    const hidden = body.classList.toggle('hidden');
+    button.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+};
 
 window.markBomPulled = async (bomId) => {
     const row = (state.bom || []).find(b => String(b.id) === String(bomId));
@@ -357,25 +369,28 @@ function renderLeaderView() {
     if (todayAssignments.length === 0) {
         tasksList.innerHTML = '<p style="color:var(--text-dim);">No tasks scheduled for today.</p>';
     } else {
-        tasksList.innerHTML = todayAssignments.map(a => {
-            const details = getTaskDetails(a.task_id);
-            if (!details) return '';
-            const { task, project } = details;
-            const person = state.team.find(t => idsMatch(t.id, a.talent_id));
-            
+        const cards = groupLeaderTaskCards(todayAssignments, {
+            tasks: state.tasks,
+            team: state.team,
+            projects: state.projects,
+        });
+        tasksList.innerHTML = cards.map(({ task, project, people }) => {
+            const peopleHtml = people.map((person) => `
+                <div class="mobile-task-person">
+                    <span class="mobile-task-person-name"><i class="fas fa-user"></i> ${escHtml(person.name)}</span>
+                    <span class="mobile-task-person-status">${escHtml(person.status)}</span>
+                    <button class="mobile-btn mobile-btn-secondary" onclick="window.openReassignModal(${person.assignmentId}, ${task.id})">Reassign</button>
+                </div>
+            `).join('');
             return `
                 <div class="mobile-card">
-                    <div class="mobile-card-title">${task.name}</div>
-                    <div class="mobile-card-subtitle">${project ? project.name : 'Unknown'}</div>
-                    <div class="mobile-card-meta">
-                        <span><i class="fas fa-user"></i> ${person ? person.name : 'Unassigned'}</span>
-                        <span>${task.status || 'Pending'}</span>
-                    </div>
+                    <div class="mobile-card-title">${escHtml(task.name)}</div>
+                    <div class="mobile-card-subtitle">${project ? escHtml(project.name) : 'Unknown'}</div>
+                    <div class="mobile-task-people">${peopleHtml}</div>
                     <div class="mobile-card-actions">
-                        <button class="mobile-btn mobile-btn-secondary" onclick="window.openReassignModal(${a.id}, ${task.id})">Reassign</button>
                         <button class="mobile-btn mobile-btn-primary" onclick="window.openLeaderUpdateModal(${task.id})">Update</button>
                     </div>
-                    ${renderMaterialsStrip(project?.id)}
+                    ${renderMaterialsStrip(project?.id, { collapsed: true })}
                 </div>
             `;
         }).join('');
@@ -563,7 +578,7 @@ window.openReassignModal = (assignmentId, taskId) => {
     document.getElementById('mobile-modal-body').innerHTML = `
         <p style="margin-bottom:10px; font-size:0.9rem; color:var(--text-dim);">${task.name}</p>
         <label style="display:block; margin-bottom:5px;">Assign To</label>
-        <select id="mobile-reassign-talent" class="mobile-input">
+        <select id="mobile-reassign-talent" class="mobile-input mobile-select">
             ${options}
         </select>
     `;
@@ -597,7 +612,7 @@ window.openLeaderUpdateModal = (taskId) => {
     document.getElementById('mobile-modal-body').innerHTML = `
         <p style="margin-bottom:10px; font-size:0.9rem; color:var(--text-dim);">${task.name}</p>
         <label style="display:block; margin-bottom:5px;">Status</label>
-        <select id="mobile-update-status" class="mobile-input">
+        <select id="mobile-update-status" class="mobile-input mobile-select">
             <option value="Pending" ${task.status === 'Pending' ? 'selected' : ''}>Pending</option>
             <option value="In Progress" ${task.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
             <option value="Completed" ${task.status === 'Completed' ? 'selected' : ''}>Completed</option>

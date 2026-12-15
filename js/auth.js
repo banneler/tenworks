@@ -8,6 +8,7 @@ import {
     loadSVGs,
     hideGlobalLoader
 } from './shared_constants.js';
+import { getPostLoginPath as resolvePostLoginPath } from './post-login-path.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     // The login page has no data to load; never leave the global loader covering the form.
@@ -16,18 +17,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     await loadSVGs();
     setupModalListeners();
 
-    const getPostLoginPath = () => {
-        // iOS home-screen mode uses navigator.standalone.
-        const isIosStandalone = window.navigator.standalone === true;
-        // Other PWAs use display-mode: standalone.
-        const isDisplayModeStandalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
-        // Allow explicit override when needed.
-        const forceMobile = new URLSearchParams(window.location.search).get('app') === 'mobile';
-        if (isIosStandalone || isDisplayModeStandalone || forceMobile) {
-            return 'mobile.html';
-        }
-        return 'command-center.html';
-    };
+    const getPostLoginPath = () => resolvePostLoginPath({
+        search: window.location.search,
+        userAgent: navigator.userAgent || '',
+        standalone: window.navigator.standalone === true,
+        displayModeStandalone: !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches),
+        narrow: !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches),
+    });
 
     // --- DOM SELECTORS ---
     const authForm = document.getElementById("auth-form");

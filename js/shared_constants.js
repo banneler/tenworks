@@ -197,7 +197,7 @@ function renderDemoMobileToggle() {
         
         demoContainer.innerHTML = `
             <label for="demo-role-select">Demo Mobile View:</label>
-            <select id="demo-role-select" class="form-control" style="width: 100%; margin-top: 5px; background: var(--bg-dark); color: var(--text-bright); border: 1px solid var(--border-color); border-radius: 4px; padding: 4px 8px;">
+            <select id="demo-role-select" class="form-control mobile-select" style="width: 100%; margin-top: 5px; background-color: #121212; color: #f4f4f5; color-scheme: dark; border: 1px solid var(--border-color); border-radius: 4px; padding: 10px 12px; min-height: 44px;">
                 <option value="leader" ${currentDemoRole === 'leader' ? 'selected' : ''}>Leader View</option>
                 <option value="laborer" ${currentDemoRole === 'laborer' ? 'selected' : ''}>Laborer View</option>
             </select>
