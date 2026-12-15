@@ -8964,6 +8964,31 @@ i, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands {
     color: var(--text-dim);
 }
 
+.project-co-number {
+    font-weight: 700;
+    margin-right: 6px;
+}
+
+.project-co-chip {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+    background: rgba(255,255,255,0.08);
+    color: var(--text-bright);
+}
+
+.project-co-chip-approved,
+.project-co-chip-client_approved { background: rgba(76,175,80,0.2); color: #8fd694; }
+.project-co-chip-client_rejected { background: rgba(244,67,54,0.2); color: #ff8a80; }
+.project-co-chip-sent_to_client,
+.project-co-chip-pending_approval { background: rgba(255,193,7,0.16); color: #ffd54f; }
+
+.project-co-cause { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.project-co-action { padding: 2px 8px; margin-left: 6px; font-size: 0.75rem; }
+
 .project-co-remove-btn {
     padding: 2px 6px;
     margin-left: 6px;

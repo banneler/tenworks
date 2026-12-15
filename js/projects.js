@@ -14,6 +14,14 @@ import {
     hideGlobalLoader
 } from './shared_constants.js';
 import { openSharedProjectLaunchModal } from './project_launch_shared.js';
+import {
+    changeOrderStatusLabel,
+    nextChangeOrderNumber,
+    projectDateChanges,
+    revisedContractTotal,
+    scheduleImpactDays,
+    validHttpsUrl,
+} from './change-orders.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -200,13 +208,15 @@ async function loadProjectDetails(projectId) {
         state.linkedProposal = prop || null;
     }
 
-    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes] = await Promise.all([
+    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes, crewRes, adminRes] = await Promise.all([
         supabase.from('project_tasks').select('*').eq('project_id', projectId).order('start_date'),
         supabase.from('project_contacts').select('role, contacts(id, first_name, last_name, email, phone)').eq('project_id', projectId),
         supabase.from('project_notes').select('*').eq('project_id', projectId).order('created_at', { ascending: false }),
         supabase.storage.from('project_files').list(`${projectId}`),
         supabase.from('project_bom').select('*, inventory_items(sku, name, category, uom, cost_per_unit, qty_on_hand)').eq('project_id', projectId),
-        supabase.from('project_change_orders').select('*').eq('project_id', projectId).order('created_at', { ascending: true })
+        supabase.from('project_change_orders').select('*').eq('project_id', projectId).order('created_at', { ascending: true }),
+        supabase.from('shop_talent').select('id, name').eq('active', true).order('name'),
+        supabase.rpc('is_admin'),
     ]);
 
     state.tasks = tasksRes.data || [];
@@ -236,6 +246,8 @@ async function loadProjectDetails(projectId) {
     state.files = (filesRes.data || []).filter(f => f.name !== '.emptyFolderPlaceholder');
     state.bom = bomRes.data || [];
     state.changeOrders = changeOrdersRes.data || [];
+    state.crewOptions = crewRes.data || [];
+    state.isAdmin = adminRes.data === true;
 
     renderDetailView();
 }
@@ -372,8 +384,9 @@ function renderDetailView() {
         }
     }
     const originalValue = Number(p.project_value) || 0;
-    const changeOrderTotal = (state.changeOrders || []).reduce((sum, co) => sum + (Number(co.amount) || 0), 0);
-    const revisedValue = originalValue + changeOrderTotal;
+    const contract = revisedContractTotal(originalValue, state.changeOrders);
+    const changeOrderTotal = contract.extra;
+    const revisedValue = contract.revised;
     document.getElementById('header-value-display').textContent = formatCurrency(originalValue);
     const revEl = document.getElementById('header-revised-value');
     if (revEl) revEl.textContent = changeOrderTotal !== 0 ? `Revised: ${formatCurrency(revisedValue)}` : '';
@@ -427,16 +440,12 @@ function renderDetailView() {
     const origEl = document.getElementById('contract-original');
     const coLineEl = document.getElementById('contract-change-orders');
     const revContractEl = document.getElementById('contract-revised');
-    const coListEl = document.getElementById('change-orders-list');
     if (origEl) origEl.textContent = `Original: ${formatCurrency(originalValue)}`;
-    if (coLineEl) coLineEl.textContent = changeOrderTotal !== 0 ? `Change orders: +${formatCurrency(changeOrderTotal)}` : 'Change orders: none';
+    if (coLineEl) coLineEl.textContent = changeOrderTotal !== 0 ? `Approved change orders: +${formatCurrency(changeOrderTotal)}` : 'Approved change orders: none';
     if (revContractEl) revContractEl.textContent = `Revised total: ${formatCurrency(revisedValue)}`;
-    if (coListEl) {
-        coListEl.innerHTML = (state.changeOrders || []).map(co =>
-            `<li class="project-co-item">${(co.description || '—').replace(/</g, '&lt;')} · ${formatCurrency(co.amount)} <span class="project-co-status">(${co.status || 'pending'})</span> <button type="button" class="btn-secondary project-co-remove-btn" onclick="window.deleteChangeOrder('${co.id}')">Remove</button></li>`
-        ).join('') || '<li class="project-co-empty">No change orders yet.</li>';
-    }
+    renderChangeOrderList();
     document.getElementById('btn-add-change-order').onclick = () => openAddChangeOrderModal();
+    renderProjectManagerAndFolder(p);
 
     renderTeam();
     renderAssignedCrew();
@@ -1036,47 +1045,7 @@ function setupEventListeners() {
         renderProjectList();
     });
 
-    document.getElementById('btn-save-main').addEventListener('click', async () => {
-        if(!state.currentProject) return;
-        
-        const newName = document.getElementById('detail-name').value;
-        const newStatus = document.getElementById('detail-status').value;
-        const newScope = document.getElementById('detail-scope').value;
-        const newStartDate = document.getElementById('detail-start-date').value;
-        const newDueDate = document.getElementById('detail-due-date').value;
-        const newPaymentUrl = document.getElementById('detail-payment-url')?.value?.trim() || null;
-        const newClientSummary = document.getElementById('detail-client-summary')?.value?.trim() || null;
-        const oldDate = state.currentProject.end_date;
-        const summaryChanged = newClientSummary !== (state.currentProject.client_summary || '');
-
-        const { error } = await supabase.from('projects').update({
-            name: newName,
-            status: newStatus,
-            description: newScope, 
-            start_date: newStartDate || null,
-            end_date: newDueDate || null,
-            payment_url: newPaymentUrl,
-            client_summary: newClientSummary,
-            client_summary_updated_at: summaryChanged ? new Date().toISOString() : state.currentProject.client_summary_updated_at
-        }).eq('id', state.currentProject.id);
-
-        if(error) { 
-            console.error("Save Error:", error);
-            showToast('Save failed (Check console). Note: Scope saved to logs as backup.', 'error'); 
-        }
-
-        if(newScope !== (state.currentProject.description || '')) {
-            await createSystemNote(`Updated Scope: ${newScope}`);
-        }
-
-        if(newDueDate !== oldDate) {
-            await createSystemNote(`Changed Due Date from ${oldDate || 'N/A'} to ${newDueDate || 'N/A'}`);
-        }
-
-        showActionSuccess('Project saved');
-        loadProjectsList();
-        loadProjectDetails(state.currentProject.id);
-    });
+    document.getElementById('btn-save-main').addEventListener('click', () => saveProjectDetail());
 
     document.getElementById('btn-delete-project').addEventListener('click', async () => {
         if (!state.currentProject) return;
@@ -1327,36 +1296,254 @@ function openAddTaskModal() {
     }, true, `<button type="button" id="modal-confirm-btn" class="btn-primary">Add Task</button><button type="button" id="modal-cancel-btn" class="btn-secondary">Cancel</button>`);
 }
 
-function openAddChangeOrderModal() {
+function renderProjectManagerAndFolder(project) {
+    const select = document.getElementById('detail-project-manager');
+    const urlInput = document.getElementById('detail-onedrive-url');
+    const openLink = document.getElementById('detail-onedrive-link');
+    if (select) {
+        const current = project.project_manager_talent_id;
+        const options = ['<option value="">No project manager</option>'].concat(
+            (state.crewOptions || []).map(person =>
+                `<option value="${person.id}"${String(person.id) === String(current) ? ' selected' : ''}>${escHtml(person.name)}</option>`
+            )
+        );
+        select.innerHTML = options.join('');
+    }
+    if (urlInput) urlInput.value = project.onedrive_url || '';
+    if (openLink) {
+        const url = String(project.onedrive_url || '').trim();
+        const ok = url && validHttpsUrl(url);
+        openLink.hidden = !ok;
+        if (ok) openLink.href = url;
+    }
+}
+
+function renderChangeOrderList() {
+    const coListEl = document.getElementById('change-orders-list');
+    if (!coListEl) return;
+    const orders = state.changeOrders || [];
+    if (!orders.length) {
+        coListEl.innerHTML = '<li class="project-co-empty">No change orders yet.</li>';
+        return;
+    }
+    coListEl.innerHTML = orders.map(co => {
+        const status = co.status || 'draft';
+        const actions = [];
+        if (status === 'draft') {
+            actions.push(`<button type="button" class="btn-secondary project-co-action" data-co-action="submit" data-co-id="${co.id}">Submit for approval</button>`);
+        }
+        if (status === 'pending_approval' && state.isAdmin) {
+            actions.push(`<button type="button" class="btn-primary project-co-action" data-co-action="approve" data-co-id="${co.id}">Approve</button>`);
+        }
+        if (status === 'approved') {
+            actions.push(`<button type="button" class="btn-secondary project-co-action" data-co-action="send" data-co-id="${co.id}">Send to client</button>`);
+        }
+        if (status === 'draft' || status === 'pending' || status === 'pending_approval') {
+            actions.push(`<button type="button" class="btn-secondary project-co-remove-btn" data-co-action="remove" data-co-id="${co.id}">Remove</button>`);
+        }
+        const days = co.schedule_impact_days == null ? '' : ` · ${co.schedule_impact_days} days`;
+        const cause = co.cause ? ` · ${escHtml(co.cause)}` : '';
+        return `<li class="project-co-item">
+            <span class="project-co-number">${escHtml(co.co_number || 'CO')}</span>
+            ${escHtml(co.description || '—')} · ${formatCurrency(co.amount)}${days}${cause}
+            <span class="project-co-chip project-co-chip-${escHtml(status)}">${escHtml(changeOrderStatusLabel(status))}</span>
+            ${actions.join(' ')}
+        </li>`;
+    }).join('');
+    coListEl.querySelectorAll('[data-co-action]').forEach(button => {
+        button.addEventListener('click', () => handleChangeOrderAction(button.dataset.coAction, button.dataset.coId));
+    });
+}
+
+async function handleChangeOrderAction(action, id) {
+    if (!state.currentProject || !id) return;
+    if (action === 'remove') {
+        window.deleteChangeOrder(id);
+        return;
+    }
+    const next = { submit: 'pending_approval', approve: 'approved', send: 'sent_to_client' }[action];
+    if (!next) return;
+    const { error } = await supabase.from('project_change_orders').update({ status: next }).eq('id', id);
+    if (error) { showToast(error.message, 'error'); return; }
+    await loadProjectDetails(state.currentProject.id);
+}
+
+function askDateChange(changes) {
+    const impact = scheduleImpactDays(changes);
+    const impactText = impact == null
+        ? 'A date was cleared or set for the first time.'
+        : `Schedule impact: ${impact > 0 ? '+' : ''}${impact} day${Math.abs(impact) === 1 ? '' : 's'}.`;
+    const lines = changes.map(change => `${change.field === 'end_date' ? 'Due date' : 'Start date'}: ${change.oldValue || 'none'} → ${change.newValue || 'none'}`).join('<br>');
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+        showModal('Why did the date change?', `
+            <p class="project-modal-help">${lines}</p>
+            <p class="project-modal-help">${impactText}</p>
+            <div class="project-modal-field-sm">
+                <label>Cause</label>
+                <label class="project-co-cause"><input type="radio" name="date-cause" value="internal"> Internal</label>
+                <label class="project-co-cause"><input type="radio" name="date-cause" value="external"> External</label>
+            </div>
+            <div class="project-modal-field-sm">
+                <label>Reason</label>
+                <textarea id="date-change-reason" class="form-control project-modal-dark-input" rows="3" placeholder="Short reason"></textarea>
+            </div>
+        `, null, false, `
+            <button type="button" id="modal-cancel-btn" class="btn-secondary">Cancel</button>
+            <button type="button" id="date-change-save" class="btn-primary">Save</button>
+            <button type="button" id="date-change-co" class="btn-primary" hidden>Start a change order</button>
+        `, () => finish(null));
+        document.getElementById('modal-backdrop')?.addEventListener('click', (event) => {
+            if (event.target?.id === 'modal-backdrop') finish(null);
+        });
+        const reasonEl = document.getElementById('date-change-reason');
+        const coBtn = document.getElementById('date-change-co');
+        const read = () => {
+            const cause = document.querySelector('input[name="date-cause"]:checked')?.value || '';
+            const reason = reasonEl?.value.trim() || '';
+            if (coBtn) coBtn.hidden = cause !== 'external';
+            return { cause, reason };
+        };
+        document.querySelectorAll('input[name="date-cause"]').forEach(input => input.addEventListener('change', read));
+        const submit = (startChangeOrder) => {
+            const { cause, reason } = read();
+            if (cause !== 'internal' && cause !== 'external') { showToast('Choose internal or external.', 'error'); return; }
+            if (reason.length < 3) { showToast('Enter a short reason.', 'error'); return; }
+            hideModal();
+            finish({ cause, reason, startChangeOrder, scheduleImpactDays: impact });
+        };
+        document.getElementById('date-change-save')?.addEventListener('click', () => submit(false));
+        coBtn?.addEventListener('click', () => submit(true));
+    });
+}
+
+async function saveProjectDetail() {
     if (!state.currentProject) return;
-    showModal('Add Change Order', `
+    const project = state.currentProject;
+    const newName = document.getElementById('detail-name').value;
+    const newStatus = document.getElementById('detail-status').value;
+    const newScope = document.getElementById('detail-scope').value;
+    const newStartDate = document.getElementById('detail-start-date').value;
+    const newDueDate = document.getElementById('detail-due-date').value;
+    const newPaymentUrl = document.getElementById('detail-payment-url')?.value?.trim() || null;
+    const newClientSummary = document.getElementById('detail-client-summary')?.value?.trim() || null;
+    const newFolder = document.getElementById('detail-onedrive-url')?.value?.trim() || null;
+    const newManager = document.getElementById('detail-project-manager')?.value || null;
+    if (!validHttpsUrl(newFolder)) {
+        showToast('Project folder must be an https link.', 'error');
+        return;
+    }
+    const dateChanges = projectDateChanges(project, { start_date: newStartDate, end_date: newDueDate });
+    let dateMeta = null;
+    if (dateChanges.length) {
+        dateMeta = await askDateChange(dateChanges);
+        if (!dateMeta) return;
+    }
+    const summaryChanged = newClientSummary !== (project.client_summary || '');
+    const { error } = await supabase.from('projects').update({
+        name: newName,
+        status: newStatus,
+        description: newScope,
+        start_date: newStartDate || null,
+        end_date: newDueDate || null,
+        payment_url: newPaymentUrl,
+        client_summary: newClientSummary,
+        client_summary_updated_at: summaryChanged ? new Date().toISOString() : project.client_summary_updated_at,
+        onedrive_url: newFolder,
+        project_manager_talent_id: newManager ? Number(newManager) : null,
+    }).eq('id', project.id);
+    if (error) {
+        console.error('Save Error:', error);
+        showToast('Save failed (Check console). Note: Scope saved to logs as backup.', 'error');
+        return;
+    }
+    if (dateMeta) {
+        const { error: logError } = await supabase.from('project_date_changes').insert(dateChanges.map(change => ({
+            project_id: project.id,
+            field_changed: change.field,
+            old_value: change.oldValue,
+            new_value: change.newValue,
+            cause: dateMeta.cause,
+            reason: dateMeta.reason,
+        })));
+        if (logError) showToast('Date saved, but the change log failed: ' + logError.message, 'error');
+    }
+    if (newScope !== (project.description || '')) await createSystemNote(`Updated Scope: ${newScope}`);
+    if (dateChanges.some(change => change.field === 'end_date')) {
+        const due = dateChanges.find(change => change.field === 'end_date');
+        await createSystemNote(`Changed Due Date from ${due.oldValue || 'N/A'} to ${due.newValue || 'N/A'} (${dateMeta.cause})`);
+    }
+    showActionSuccess('Project saved');
+    await loadProjectsList();
+    await loadProjectDetails(project.id);
+    if (dateMeta?.startChangeOrder) {
+        openAddChangeOrderModal({
+            reason: dateMeta.reason,
+            cause: dateMeta.cause,
+            scheduleImpactDays: dateMeta.scheduleImpactDays,
+            description: dateMeta.reason,
+        });
+    }
+}
+
+function openAddChangeOrderModal(prefill = {}) {
+    if (!state.currentProject) return;
+    const number = nextChangeOrderNumber((state.changeOrders || []).map(order => order.co_number));
+    const reason = prefill.reason || '';
+    const description = prefill.description || '';
+    const days = prefill.scheduleImpactDays == null ? '' : String(prefill.scheduleImpactDays);
+    const cause = prefill.cause === 'external' || prefill.cause === 'internal' ? prefill.cause : '';
+    showModal(`Add change order ${number}`, `
         <div class="project-modal-field-sm">
             <label>Description</label>
-            <input type="text" id="co-description" class="form-control project-modal-dark-input" placeholder="e.g. Additional scope – Phase 2">
+            <input type="text" id="co-description" class="form-control project-modal-dark-input" value="${escHtml(description).replace(/"/g, '&quot;')}" placeholder="What is changing">
         </div>
         <div class="project-modal-field-sm">
-            <label>Amount ($)</label>
-            <input type="number" id="co-amount" class="form-control project-modal-dark-input" step="0.01" min="0" value="0">
+            <label>Reason</label>
+            <textarea id="co-reason" class="form-control project-modal-dark-input" rows="3">${escHtml(reason)}</textarea>
+        </div>
+        <div class="project-modal-grid-two">
+            <div>
+                <label>Cost impact ($)</label>
+                <input type="number" id="co-amount" class="form-control project-modal-dark-input" step="0.01" value="0">
+            </div>
+            <div>
+                <label>Schedule impact (days)</label>
+                <input type="number" id="co-days" class="form-control project-modal-dark-input" step="1" value="${escHtml(days)}">
+            </div>
         </div>
         <div>
-            <label>Status</label>
-            <select id="co-status" class="form-control project-modal-dark-input">
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
+            <label>Cause</label>
+            <select id="co-cause" class="form-control project-modal-dark-input">
+                <option value="">Select</option>
+                <option value="internal" ${cause === 'internal' ? 'selected' : ''}>Internal</option>
+                <option value="external" ${cause === 'external' ? 'selected' : ''}>External</option>
             </select>
         </div>
     `, async (modalBody) => {
         const desc = (modalBody.querySelector('#co-description')?.value || '').trim();
+        const why = (modalBody.querySelector('#co-reason')?.value || '').trim();
         const amount = parseFloat(modalBody.querySelector('#co-amount')?.value, 10);
-        const status = modalBody.querySelector('#co-status')?.value || 'pending';
+        const dayText = modalBody.querySelector('#co-days')?.value;
+        const selectedCause = modalBody.querySelector('#co-cause')?.value || null;
         if (!desc) { showToast('Enter a description.', 'error'); return false; }
-        if (isNaN(amount) || amount < 0) { showToast('Enter a valid amount.', 'error'); return false; }
-        const { error } = await supabase.from('project_change_orders').insert({
+        if (isNaN(amount)) { showToast('Enter a cost impact.', 'error'); return false; }
+        const payload = {
             project_id: state.currentProject.id,
+            co_number: number,
             description: desc,
-            amount: amount,
-            status: status
-        });
+            reason: why || null,
+            amount,
+            cause: selectedCause,
+            status: 'draft',
+        };
+        if (dayText !== '' && dayText != null) payload.schedule_impact_days = parseInt(dayText, 10);
+        const { error } = await supabase.from('project_change_orders').insert(payload);
         if (error) { showToast('Error adding change order: ' + error.message, 'error'); return false; }
         await loadProjectDetails(state.currentProject.id);
     });
