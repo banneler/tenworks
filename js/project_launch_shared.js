@@ -1,3 +1,5 @@
+import { buildScopeBaseline } from './scope-flags.js';
+
 function proposalLineTotal(row) {
     if (!row) return 0;
     if (row.kind === 'labor') {
@@ -221,6 +223,19 @@ export async function openSharedProjectLaunchModal({
         }
 
         try { sessionStorage.setItem('tw-show-project', String(projectId)); } catch (_) {}
+        const { data: authData } = await supabase.auth.getUser();
+        const baseline = buildScopeBaseline({
+            projectId,
+            proposalContent: proposalRow?.content_json,
+            description: null,
+            userId: authData?.user?.id || null,
+        });
+        if (baseline) {
+            const { error: baselineError } = await supabase.from('project_scope_baselines').insert(baseline);
+            if (baselineError && !/schema cache|does not exist|project_scope_baselines/i.test(baselineError.message || '')) {
+                showToast('Project launched. The scope baseline was not saved: ' + baselineError.message, 'error');
+            }
+        }
 
         const insertedNames = new Map();
         const rememberTask = (name, id) => {

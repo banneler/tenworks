@@ -8,6 +8,8 @@ import {
     shopRunDate,
     summaryFromModel,
 } from '../../js/shop-insights.js';
+import { scopeFlagFindings } from '../../js/scope-flags.js';
+import { scanRecentUnseenNotes } from './scope-scan.mjs';
 
 const PAGE = 1000;
 
@@ -84,6 +86,16 @@ async function summarize(admin, findings) {
 export async function runShopBriefing(admin, { today = shopRunDate() } = {}) {
     const facts = await collectShopFacts(admin);
     const findings = findShopIssues({ ...facts, today });
+    try {
+        await scanRecentUnseenNotes(admin);
+        const { data: flags } = await admin
+            .from('scope_flags')
+            .select('id, project_id, source_type, source_id, verdict, reason, status, change_order_id')
+            .eq('status', 'open');
+        findings.push(...scopeFlagFindings(flags || []));
+    } catch {
+        // Scope tables may not be applied yet. The rest of the briefing still runs.
+    }
     const { summary, source } = await summarize(admin, findings);
     findings.push({
         project_id: null,
