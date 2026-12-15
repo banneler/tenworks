@@ -1,5 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, hideGlobalLoader } from './shared_constants.js';
 import { groupLeaderTaskCards } from './mobile-tasks.js';
+import { crewMobileRole, latestRequestForAssignment, needsMoreTime, requestStatusLabel, TIME_REASON_CATEGORIES, validateTimeRequest } from './time-extension.js';
+import { ensurePushSubscription, notifyTimeRequest } from './push-client.js';
 
 console.log("Mobile JS starting...");
 
@@ -16,7 +18,9 @@ let state = {
     projects: [],
     team: [],
     availability: [],
-    bom: []
+    bom: [],
+    timeRequests: [],
+    accessToken: ''
 };
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -50,6 +54,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
     }
     state.user = session.user;
+    state.accessToken = session.access_token || '';
+    void ensurePushSubscription(supabase, state.user.id);
     console.log("User authenticated:", state.user.email);
 
     document.getElementById('mobile-user-menu').addEventListener('click', async (e) => {
@@ -69,26 +75,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             menu.style.zIndex = '1000';
             menu.style.boxShadow = '0 4px 12px rgba(0,0,0,0.5)';
             
-            const currentRole = localStorage.getItem('demo_mobile_role') || 'leader';
-            
             menu.innerHTML = `
-                <div style="margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
-                    <label style="display:block; margin-bottom:5px; font-size: 0.8rem; color: var(--text-dim);">Demo View</label>
-                    <select id="mobile-demo-role" class="mobile-input mobile-select" style="color-scheme: dark; background-color: #121212; color: #f4f4f5;">
-                        <option value="leader" ${currentRole === 'leader' ? 'selected' : ''}>Leader View</option>
-                        <option value="laborer" ${currentRole === 'laborer' ? 'selected' : ''}>Laborer View</option>
-                    </select>
+                <div id="mobile-role-label" style="margin-bottom: 15px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; font-size: 0.85rem; color: var(--text-dim);">
+                    Checking your crew link…
                 </div>
                 <button id="mobile-logout-btn" class="mobile-logout-btn" style="width: 100%; background: none; border: none; color: var(--danger-red); text-align: left; font-size: 1rem; cursor: pointer;">
                     <i class="fas fa-sign-out-alt"></i> Log Out
                 </button>
             `;
             document.body.appendChild(menu);
-
-            document.getElementById('mobile-demo-role').addEventListener('change', (e) => {
-                localStorage.setItem('demo_mobile_role', e.target.value);
-                window.location.reload();
-            });
 
             document.getElementById('mobile-logout-btn').addEventListener('click', async () => {
                 if(confirm('Log out?')) {
@@ -132,21 +127,6 @@ async function loadData() {
     document.getElementById('view-leader').classList.add('hidden');
 
     try {
-        // 1. Determine Role
-        // In TenWorks, we check if the user is a manager by looking at the auth metadata or falling back to a default.
-        // If there is no user_profiles table, we can assume they are a manager for now, or check a different table.
-        // For now, let's assume if they are logged in, they might be a manager if their email matches an admin list, 
-        // or we just default to true for testing the leader view.
-        // We now check local storage for a demo override
-        const demoRole = localStorage.getItem('demo_mobile_role');
-        if (demoRole === 'laborer') {
-            state.isLeader = false;
-        } else if (demoRole === 'leader') {
-            state.isLeader = true;
-        } else {
-            state.isLeader = true; // Default fallback
-        }
-
         const { data: talent, error: talentErr } = await supabase.from('shop_talent').select('*').eq('active', true);
         if (talentErr) {
             console.error("Talent Error:", talentErr);
@@ -154,9 +134,15 @@ async function loadData() {
         }
         state.team = talent || [];
         
-        const fullName = state.user?.user_metadata?.full_name || '';
-        state.talentRecord = state.team.find(t => t.auth_user_id && String(t.auth_user_id) === String(state.user.id))
-            || state.team.find(t => t.name.toLowerCase() === fullName.toLowerCase());
+        state.talentRecord = state.team.find(t => t.auth_user_id && String(t.auth_user_id) === String(state.user.id)) || null;
+        const role = crewMobileRole(state.talentRecord);
+        state.isLeader = role.isLeader;
+        const roleLabel = document.getElementById('mobile-role-label');
+        if (roleLabel) {
+            roleLabel.textContent = role.linked
+                ? (role.isLeader ? 'Leader' : 'Laborer')
+                : 'This login is not linked to a crew member. Ask an admin to link it on the Talent page.';
+        }
 
         // 2. Fetch Tasks & Assignments for Today
         const todayStr = dayjs().format('YYYY-MM-DD');
@@ -181,21 +167,8 @@ async function loadData() {
         state.availability = availRes.data || [];
         state.bom = bomRes?.data || [];
         if (bomRes?.error) console.error('BOM Error:', bomRes.error);
-
-        // DEMO OVERRIDE: if the logged-in user is not in shop_talent and we are in laborer mode,
-        // first try to pick someone with an assignment today so demo always shows real work.
-        if (!state.isLeader && !state.talentRecord && state.team.length > 0) {
-            const todayStr = dayjs().format('YYYY-MM-DD');
-            const todaysTalentIds = new Set(
-                state.assignments
-                    .filter(a => isSameDayValue(a.assigned_date, todayStr))
-                    .map(a => String(a.talent_id))
-            );
-
-            const assignedTodayTalent = state.team.find(t => todaysTalentIds.has(String(t.id)));
-            state.talentRecord = assignedTodayTalent || state.team[0];
-            console.log("Demo Override: Viewing as", state.talentRecord.name);
-        }
+        const requestRes = await supabase.from('time_extension_requests').select('*').order('created_at', { ascending: false }).limit(100);
+        state.timeRequests = requestRes.error ? [] : (requestRes.data || []);
         
         console.log(`Loaded ${state.assignments.length} assignments, ${state.tasks.length} tasks, ${state.projects.length} projects`);
 
@@ -313,11 +286,37 @@ window.markBomPulled = async (bomId) => {
     await loadData();
 };
 
+function requestStatusHtml(assignmentId) {
+    const request = latestRequestForAssignment(state.timeRequests, assignmentId);
+    if (!request) return '';
+    const ownPending = request.status === 'pending' && idsMatch(request.talent_id, state.talentRecord?.id);
+    const cancel = ownPending
+        ? `<button type="button" class="mobile-btn mobile-btn-secondary" style="flex:0;padding:6px 10px;margin-top:6px;" onclick="window.cancelTimeRequest(${JSON.stringify(request.id)})">Cancel</button>`
+        : '';
+    return `<div class="mobile-request-status">${escHtml(requestStatusLabel(request))}${cancel}</div>`;
+}
+
+function needMoreTimeButton(assignment, task) {
+    const hot = needsMoreTime(task?.actual_hours, getAssignmentBookedHours(assignment));
+    return `<button class="mobile-btn mobile-btn-secondary mobile-btn-need-time${hot ? ' is-hot' : ''}" onclick="window.openNeedMoreTime(${JSON.stringify(assignment.id)})">Need more time</button>`;
+}
+
+function renderLeaderPending() {
+    const pending = (state.timeRequests || []).filter((row) => row.status === 'pending');
+    if (!pending.length) return '';
+    const rows = pending.map((row) => {
+        const person = state.team.find((member) => idsMatch(member.id, row.talent_id));
+        const task = state.tasks.find((item) => idsMatch(item.id, row.task_id));
+        return `<div class="mobile-card" style="margin-bottom:8px;"><div class="mobile-card-title" style="font-size:1rem;">${escHtml(person?.name || 'Crew')} · ${escHtml(row.requested_hours)}h</div><div class="mobile-card-subtitle">${escHtml(task?.name || 'Task')} · ${escHtml(row.reason || row.reason_category || '')}</div></div>`;
+    }).join('');
+    return `<h3 style="margin:0 0 8px;font-size:1rem;">Team requests</h3>${rows}`;
+}
+
 // --- LABORER VIEW ---
 function renderLaborerView() {
     const list = document.getElementById('laborer-tasks-list');
     if (!state.talentRecord) {
-        list.innerHTML = '<p style="color:var(--text-dim);">Your user profile is not linked to a shop floor record.</p>';
+        list.innerHTML = '<p style="color:var(--text-dim);">This login is not linked to a crew member. Ask an admin to link it on the Talent page.</p>';
         return;
     }
 
@@ -344,8 +343,10 @@ function renderLaborerView() {
                     <span>Allocated: ${getAssignmentBookedHours(a)}h</span>
                     <span style="color: ${task.status === 'Completed' ? 'var(--success-green)' : 'var(--text-bright)'}">${task.status || 'Pending'}</span>
                 </div>
+                ${requestStatusHtml(a.id)}
                 <div class="mobile-card-actions">
                     <button class="mobile-btn mobile-btn-secondary" onclick="window.openLogTimeModal(${task.id})">Log Time</button>
+                    ${needMoreTimeButton(a, task)}
                     ${task.status === 'Pending' ? `<button class="mobile-btn mobile-btn-primary" onclick="window.updateTaskStatus(${task.id}, 'In Progress')">Start</button>` : ''}
                     ${task.status === 'In Progress' ? `<button class="mobile-btn mobile-btn-success" onclick="window.updateTaskStatus(${task.id}, 'Completed')">Complete</button>` : ''}
                 </div>
@@ -367,27 +368,32 @@ function renderLeaderView() {
 
     // Render Tasks
     if (todayAssignments.length === 0) {
-        tasksList.innerHTML = '<p style="color:var(--text-dim);">No tasks scheduled for today.</p>';
+        tasksList.innerHTML = renderLeaderPending() + '<p style="color:var(--text-dim);">No tasks scheduled for today.</p>';
     } else {
         const cards = groupLeaderTaskCards(todayAssignments, {
             tasks: state.tasks,
             team: state.team,
             projects: state.projects,
         });
-        tasksList.innerHTML = cards.map(({ task, project, people }) => {
+        const pendingHtml = renderLeaderPending();
+        tasksList.innerHTML = pendingHtml + cards.map(({ task, project, people }) => {
             const peopleHtml = people.map((person) => `
                 <div class="mobile-task-person">
                     <span class="mobile-task-person-name"><i class="fas fa-user"></i> ${escHtml(person.name)}</span>
                     <span class="mobile-task-person-status">${escHtml(person.status)}</span>
-                    <button class="mobile-btn mobile-btn-secondary" onclick="window.openReassignModal(${person.assignmentId}, ${task.id})">Reassign</button>
+                    ${requestStatusHtml(person.assignmentId)}
+                    <button class="mobile-btn mobile-btn-secondary" onclick="window.openReassignModal(${JSON.stringify(person.assignmentId)}, ${task.id})">Reassign</button>
                 </div>
             `).join('');
+            const ownAssignment = people.find((person) => idsMatch(person.talentId, state.talentRecord?.id));
+            const buttonAssignment = state.assignments.find((row) => idsMatch(row.id, (ownAssignment || people[0])?.assignmentId));
             return `
                 <div class="mobile-card">
                     <div class="mobile-card-title">${escHtml(task.name)}</div>
                     <div class="mobile-card-subtitle">${project ? escHtml(project.name) : 'Unknown'}</div>
                     <div class="mobile-task-people">${peopleHtml}</div>
                     <div class="mobile-card-actions">
+                        ${buttonAssignment ? needMoreTimeButton(buttonAssignment, task) : ''}
                         <button class="mobile-btn mobile-btn-primary" onclick="window.openLeaderUpdateModal(${task.id})">Update</button>
                     </div>
                     ${renderMaterialsStrip(project?.id, { collapsed: true })}
@@ -642,6 +648,75 @@ window.openLeaderUpdateModal = (taskId) => {
             modal.classList.add('hidden');
             await loadData();
         }
+    };
+};
+
+window.cancelTimeRequest = async (requestId) => {
+    if (!confirm('Cancel this request?')) return;
+    const { error } = await supabase.from('time_extension_requests').update({ status: 'cancelled' }).eq('id', requestId).eq('status', 'pending');
+    if (error) { alert(error.message); return; }
+    await loadData();
+};
+
+window.openNeedMoreTime = (assignmentId) => {
+    if (!state.talentRecord) {
+        alert('This login is not linked to a crew member. Ask an admin to link it on the Talent page.');
+        return;
+    }
+    const assignment = state.assignments.find((row) => idsMatch(row.id, assignmentId));
+    const details = assignment ? getTaskDetails(assignment.task_id) : null;
+    if (!assignment || !details) return;
+    if (!idsMatch(assignment.talent_id, state.talentRecord.id)) {
+        alert('You can request more time on your own assignment.');
+        return;
+    }
+    const options = TIME_REASON_CATEGORIES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+    const modal = document.getElementById('mobile-modal-backdrop');
+    document.getElementById('mobile-modal-title').textContent = 'Need more time';
+    document.getElementById('mobile-modal-body').innerHTML = `
+        <p style="margin-bottom:10px; font-size:0.9rem; color:var(--text-dim);">${escHtml(details.task.name)}</p>
+        <label style="display:block; margin-bottom:5px;">Additional hours</label>
+        <input type="number" id="mobile-extra-hours" class="mobile-input" step="0.5" min="0.5" value="1">
+        <label style="display:block; margin:10px 0 5px;">Category</label>
+        <select id="mobile-extra-category" class="mobile-input mobile-select">${options}</select>
+        <label style="display:block; margin:10px 0 5px;">Reason</label>
+        <textarea id="mobile-extra-reason" class="mobile-input" rows="3" placeholder="What happened"></textarea>
+    `;
+    document.getElementById('mobile-modal-actions').innerHTML = `
+        <button class="mobile-btn mobile-btn-secondary" id="btn-cancel-modal">Cancel</button>
+        <button class="mobile-btn mobile-btn-primary" id="btn-save-modal">Send</button>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('btn-cancel-modal').onclick = () => modal.classList.add('hidden');
+    document.getElementById('btn-save-modal').onclick = async () => {
+        const requestedHours = document.getElementById('mobile-extra-hours').value;
+        const reasonCategory = document.getElementById('mobile-extra-category').value;
+        const reason = document.getElementById('mobile-extra-reason').value;
+        const problem = validateTimeRequest({ requestedHours, reasonCategory, reason });
+        if (problem) { alert(problem); return; }
+        const { data, error } = await supabase.from('time_extension_requests').insert({
+            assignment_id: assignment.id,
+            task_id: assignment.task_id,
+            project_id: details.task.project_id,
+            talent_id: state.talentRecord.id,
+            requested_by: state.user.id,
+            assigned_hours: getAssignmentBookedHours(assignment),
+            hours_logged_so_far: details.task.actual_hours || 0,
+            requested_hours: Number(requestedHours),
+            reason: reason.trim(),
+            reason_category: reasonCategory,
+            status: 'pending',
+        }).select('id').single();
+        if (error) { alert(error.message); return; }
+        modal.classList.add('hidden');
+        await notifyTimeRequest(state.accessToken, {
+            audience: 'admins',
+            request_id: data.id,
+            title: 'More time requested',
+            body: `${state.talentRecord.name} asked for ${requestedHours}h`,
+            url: '/shop.html',
+        });
+        await loadData();
     };
 };
 

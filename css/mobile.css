@@ -134,6 +134,17 @@
     color: var(--text-bright);
 }
 
+.mobile-btn-need-time.is-hot {
+    border: 2px solid var(--primary-gold, #d4af37);
+    color: var(--primary-gold, #d4af37);
+}
+
+.mobile-request-status {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    margin: 6px 0;
+}
+
 .hidden {
     display: none !important;
 }
