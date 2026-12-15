@@ -108,6 +108,15 @@ describe('time extension migration', () => {
         assert.match(migration, /'end_date'/);
         assert.match(migration, /leader\.is_leader/);
     });
+
+    it('requires a cause on approve, including when the cause is null', () => {
+        const followUp = readFileSync(new URL('../../supabase/migrations/20261216002000_time_extension_cause_required.sql', import.meta.url), 'utf8');
+        assert.match(followUp, /if p_cause is null or p_cause not in \('internal','external'\) then/);
+        assert.match(followUp, /security definer/);
+        assert.match(followUp, /set search_path = public/);
+        assert.match(followUp, /grant execute on function public\.review_time_extension\(uuid, text, text, text, numeric, boolean\) to authenticated/);
+        assert.doesNotMatch(migration, /p_cause is null or p_cause not in/);
+    });
 });
 
 describe('push config', () => {
