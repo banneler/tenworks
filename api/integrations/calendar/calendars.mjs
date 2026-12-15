@@ -1,6 +1,7 @@
 import { json } from '../../_lib/http.mjs';
 import { requireUser } from '../../_lib/auth.mjs';
 import { fail } from '../../_lib/integration-http.mjs';
+import { isDemoAccount } from '../../_lib/demo-mode.mjs';
 import { assertOrgIntegrationsEnabled, getUserIntegration, listCalendars } from '../../_lib/nylas.mjs';
 import { deterministicColorFromKey, extractCalendarHexColor } from '../../_lib/calendar-event-normalize.mjs';
 
@@ -35,6 +36,9 @@ export function OPTIONS() {
 export async function GET(req) {
   const auth = await requireUser(req);
   if (auth.response) return auth.response;
+  if (isDemoAccount(auth.user)) {
+    return json({ data: [{ id: 'demo', name: 'Google (bryan@tenworks demo)', isPrimary: true }], demo: true });
+  }
   try {
     await assertOrgIntegrationsEnabled();
     const integration = await getUserIntegration(auth.user.id);
