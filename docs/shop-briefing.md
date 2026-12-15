@@ -14,11 +14,11 @@ Labor and materials: task or project actual hours above the estimate; a BOM line
 
 Change control: a date-change row with no cause; an external date change with no change order; a change order in `pending` or `pending_approval` older than 5 days; a pending time-extension request older than 1 day.
 
-An open insight is not inserted again when the same dedupe key is already open and unchanged. Ack and Dismiss are the team actions. Resolved issues stay open until someone dismisses them.
+Each issue has one row, keyed for every status. Ack or Dismiss stays put on the next run when the finding is unchanged. If the severity changes or the evidence changes, that same row is reopened. The morning paragraph is one row per run date and is replaced on Refresh now, not inserted again.
 
 ## How it runs
 
-`GET /api/shop-briefing` is the Vercel cron. It accepts only `Authorization: Bearer $CRON_SECRET`. Set `CRON_SECRET` on the Vercel project. Vercel sends that header for the cron. If the secret is unset, the route returns 401.
+`GET /api/shop-briefing` is the Vercel cron. It hashes the Authorization header and `Bearer $CRON_SECRET` with SHA-256 and compares those digests. Set `CRON_SECRET` on the Vercel project. Vercel sends that header for the cron. If the secret is unset, the route returns 401.
 
 `POST /api/ai` with `{ "action": "get-shop-briefing" }` runs the same pipeline for an admin or ops user. The Shop page button **Refresh now** is that call. Other signed-in people can read, acknowledge, and dismiss. They cannot start a run.
 

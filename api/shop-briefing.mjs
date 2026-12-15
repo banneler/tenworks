@@ -3,20 +3,15 @@
 import { createClient } from '@supabase/supabase-js';
 import { CORS, json } from './_lib/http.mjs';
 import { env } from './_lib/env.mjs';
+import { cronAuthorized } from './_lib/cron-auth.mjs';
 import { runShopBriefing } from './_lib/shop-briefing-run.mjs';
 
 export const config = { maxDuration: 60 };
 
 export function OPTIONS() { return new Response('ok', { headers: CORS }); }
 
-function cronAuthorized(req) {
-    const secret = env('CRON_SECRET') || '';
-    if (!secret) return false;
-    return (req.headers.get('authorization') || '') === `Bearer ${secret}`;
-}
-
 export async function GET(req) {
-    if (!cronAuthorized(req)) return json({ error: 'Unauthorized' }, 401);
+    if (!cronAuthorized(req.headers.get('authorization'), env('CRON_SECRET') || '')) return json({ error: 'Unauthorized' }, 401);
     if (!env('SUPABASE_URL') || !env('SUPABASE_SERVICE_ROLE_KEY')) {
         return json({ error: 'Server misconfigured' }, 500);
     }

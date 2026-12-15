@@ -343,33 +343,40 @@ export function summaryFromModel(text) {
     }
 }
 
-function sameInsight(existing, finding) {
-    return existing.title === finding.title
-        && existing.detail === finding.detail
-        && existing.severity === finding.severity
-        && JSON.stringify(existing.evidence || {}) === JSON.stringify(finding.evidence || {});
+function evidenceChanged(existing, finding) {
+    return JSON.stringify(existing.evidence || {}) !== JSON.stringify(finding.evidence || {});
 }
 
-export function planInsightWrites(existingOpen, findings, runDate) {
-    const open = new Map((existingOpen || []).map((row) => [row.dedupe_key, row]));
+export function planInsightWrites(existingRows, findings, runDate) {
+    const known = new Map((existingRows || []).map((row) => [row.dedupe_key, row]));
     const inserts = [];
     const updates = [];
     for (const finding of findings || []) {
-        const prev = open.get(finding.dedupe_key);
+        const prev = known.get(finding.dedupe_key);
         if (!prev) {
             inserts.push({ ...finding, run_date: runDate, status: 'open' });
             continue;
         }
-        if (sameInsight(prev, finding)) continue;
-        updates.push({
-            id: prev.id,
-            title: finding.title,
-            detail: finding.detail,
-            severity: finding.severity,
-            evidence: finding.evidence,
-            generated_at: new Date().toISOString(),
-            run_date: runDate,
-        });
+        if (finding.kind === 'summary') {
+            updates.push(replacement(prev, finding, runDate));
+            continue;
+        }
+        const material = prev.severity !== finding.severity || evidenceChanged(prev, finding);
+        if (!material) continue;
+        updates.push(replacement(prev, finding, runDate));
     }
     return { inserts, updates };
+}
+
+function replacement(prev, finding, runDate) {
+    return {
+        id: prev.id,
+        title: finding.title,
+        detail: finding.detail,
+        severity: finding.severity,
+        evidence: finding.evidence,
+        status: 'open',
+        generated_at: new Date().toISOString(),
+        run_date: runDate,
+    };
 }

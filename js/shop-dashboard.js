@@ -94,23 +94,6 @@ async function fetchData() {
     renderGantt();
     renderMatrix();
     renderHotList();
-    void renderInsightBadge();
-}
-
-async function renderInsightBadge() {
-    const badge = document.getElementById('shop-insight-badge');
-    if (!badge) return;
-    const { count, error } = await supabase
-        .from('shop_insights')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'open')
-        .eq('severity', 'high');
-    if (error || !count) {
-        badge.hidden = true;
-        return;
-    }
-    badge.hidden = false;
-    badge.textContent = `${count} HIGH`;
 }
 
 function renderMetrics() {

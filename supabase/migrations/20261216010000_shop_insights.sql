@@ -21,9 +21,8 @@ create table if not exists public.shop_insights (
   constraint shop_insights_status_check check (status in ('open', 'ack', 'dismissed'))
 );
 
-create unique index if not exists shop_insights_open_dedupe_uidx
-  on public.shop_insights (dedupe_key)
-  where status = 'open';
+create unique index if not exists shop_insights_dedupe_uidx
+  on public.shop_insights (dedupe_key);
 
 create index if not exists shop_insights_status_idx
   on public.shop_insights (status, severity, generated_at desc);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { cronAuthorized } from '../../api/_lib/cron-auth.mjs';
 import {
     fallbackSummary,
     findShopIssues,
@@ -198,6 +199,52 @@ describe('daily run', () => {
         assert.equal(changed.inserts[0].status, 'open');
     });
 
+    it('keeps an acknowledgement until the finding itself changes', () => {
+        const finding = issues({
+            tasks: [{ id: 5, project_id: 1, name: 'Loose', status: 'Pending', start_date: '2027-01-20' }],
+        })[0];
+        const acked = {
+            id: 'row-ack',
+            status: 'ack',
+            dedupe_key: finding.dedupe_key,
+            title: finding.title,
+            detail: finding.detail,
+            severity: finding.severity,
+            evidence: finding.evidence,
+        };
+        const same = planInsightWrites([acked], [finding], today);
+        assert.equal(same.inserts.length, 0);
+        assert.equal(same.updates.length, 0);
+
+        const raised = { ...finding, severity: 'high', detail: 'Now blocking the install.' };
+        const reopened = planInsightWrites([acked], [raised], today);
+        assert.equal(reopened.inserts.length, 0);
+        assert.equal(reopened.updates.length, 1);
+        assert.equal(reopened.updates[0].id, 'row-ack');
+        assert.equal(reopened.updates[0].status, 'open');
+        assert.equal(reopened.updates[0].severity, 'high');
+
+        const dismissed = { ...acked, id: 'row-dismissed', status: 'dismissed' };
+        const evidence = planInsightWrites([dismissed], [{
+            ...finding,
+            evidence: { ...finding.evidence, note: 'trade still missing' },
+        }], today);
+        assert.equal(evidence.inserts.length, 0);
+        assert.equal(evidence.updates[0].status, 'open');
+    });
+
+    it('replaces the same day summary instead of inserting another', () => {
+        const key = `summary:${today}`;
+        const first = { kind: 'summary', dedupe_key: key, severity: 'low', title: 'Shop briefing', detail: 'One issue.', evidence: { source: 'rules' } };
+        const created = planInsightWrites([], [first], today);
+        assert.equal(created.inserts.length, 1);
+        const again = planInsightWrites([{ id: 'sum-1', status: 'open', ...first }], [{ ...first, detail: 'Still one issue.' }], today);
+        assert.equal(again.inserts.length, 0);
+        assert.equal(again.updates.length, 1);
+        assert.equal(again.updates[0].id, 'sum-1');
+        assert.equal(again.updates[0].detail, 'Still one issue.');
+    });
+
     it('keeps a rule summary when the model is missing and refuses invented text', () => {
         const findings = [{ kind: 'task_no_trade', severity: 'low', title: 'Loose has no trade', detail: 'No function.' }];
         assert.match(fallbackSummary(findings), /1 open shop issue, 0 high/);
@@ -207,6 +254,16 @@ describe('daily run', () => {
         assert.equal(summaryFromModel('not json'), '');
         assert.equal(shopRunDate(new Date('2026-12-15T12:00:00Z')), '2026-12-15');
         assert.equal(shopRunDate(new Date('2026-12-15T05:00:00Z')), '2026-12-14');
+    });
+});
+
+describe('cron authorization', () => {
+    it('rejects a missing secret, a wrong header, and accepts the matching bearer', () => {
+        assert.equal(cronAuthorized('Bearer secret', ''), false);
+        assert.equal(cronAuthorized('Bearer secret', undefined), false);
+        assert.equal(cronAuthorized('Bearer wrong', 'secret'), false);
+        assert.equal(cronAuthorized('bearer secret', 'secret'), false);
+        assert.equal(cronAuthorized('Bearer secret', 'secret'), true);
     });
 });
 
@@ -220,6 +277,8 @@ describe('shop insights migration', () => {
         assert.match(migration, /function_id, user_id, persona, voice, custom_instructions/);
         assert.match(migration, /'shop-briefing'/);
         assert.match(migration, /Shop insights are written by the server/);
+        assert.match(migration, /create unique index if not exists shop_insights_dedupe_uidx/);
+        assert.doesNotMatch(migration, /where status = 'open'/);
         assert.match(vercel, /"path": "\/api\/shop-briefing"/);
         assert.match(vercel, /"schedule": "0 12 \* \* \*"/);
         assert.doesNotMatch(migration, /pg_cron|pg_net/);

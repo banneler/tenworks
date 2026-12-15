@@ -93,13 +93,12 @@ export async function runShopBriefing(admin, { today = shopRunDate() } = {}) {
         detail: summary,
         evidence: { source },
         change_order_id: null,
-        dedupe_key: 'summary',
+        dedupe_key: `summary:${today}`,
     });
 
     const { data: existing, error: existingError } = await admin
         .from('shop_insights')
-        .select('id, dedupe_key, title, detail, severity, evidence')
-        .eq('status', 'open');
+        .select('id, dedupe_key, title, detail, severity, evidence, status, kind');
     if (existingError) throw existingError;
     const plan = planInsightWrites(existing || [], findings, today);
 
@@ -124,6 +123,7 @@ export async function runShopBriefing(admin, { today = shopRunDate() } = {}) {
             detail: row.detail,
             severity: row.severity,
             evidence: row.evidence,
+            status: row.status,
             generated_at: row.generated_at,
             run_date: row.run_date,
         }).eq('id', row.id);
