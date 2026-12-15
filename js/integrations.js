@@ -3,7 +3,10 @@
  * - Org toggle off → mailto / clipboard, calendar card hidden
  * - Org on + user connected → Nylas send / calendar APIs
  * - Org on + not connected → connect prompt + mailto fallback
+ * - Demo account (or ?demo=1) → local mock only. Never calls Nylas.
  */
+import { demoEventsInRange } from './demo-data.js';
+import { DEMO_OFF_TOAST, currentSearch, demoIntegrationState, isDemoMode } from './demo-mode.js';
 
 let cachedState = null;
 let cachedAt = 0;
@@ -64,8 +67,23 @@ function emptyState(extra = {}) {
     };
 }
 
+async function sessionUser(supabase) {
+    try {
+        const { data } = await supabase.auth.getSession();
+        return data?.session?.user || null;
+    } catch {
+        return null;
+    }
+}
+
 export async function getIntegrationState(supabase, { force = false } = {}) {
-    if (!force && cachedState && Date.now() - cachedAt < CACHE_MS) return cachedState;
+    const user = await sessionUser(supabase);
+    if (isDemoMode({ user, search: currentSearch() })) {
+        cachedState = demoIntegrationState();
+        cachedAt = Date.now();
+        return cachedState;
+    }
+    if (!force && cachedState && !cachedState.demo && Date.now() - cachedAt < CACHE_MS) return cachedState;
     try {
         const data = await callIntegrationsApi(supabase, '/api/integrations/status');
         cachedState = {
@@ -123,6 +141,10 @@ export function clearIntegrationStateCache() {
 }
 
 export async function startConnect(supabase, provider, returnTo = window.location.pathname + window.location.search) {
+    const state = await getIntegrationState(supabase);
+    if (state.demo) {
+        throw Object.assign(new Error(DEMO_OFF_TOAST), { code: 'demo' });
+    }
     const data = await callIntegrationsApi(supabase, '/api/integrations/nylas/auth-url', {
         method: 'POST',
         body: { provider, returnTo },
@@ -132,6 +154,10 @@ export async function startConnect(supabase, provider, returnTo = window.locatio
 }
 
 export async function disconnectIntegration(supabase) {
+    const state = await getIntegrationState(supabase);
+    if (state.demo) {
+        throw Object.assign(new Error(DEMO_OFF_TOAST), { code: 'demo' });
+    }
     await callIntegrationsApi(supabase, '/api/integrations/nylas/disconnect', { method: 'POST', body: {} });
     clearIntegrationStateCache();
 }
@@ -139,6 +165,11 @@ export async function disconnectIntegration(supabase) {
 export async function sendEmail(supabase, { to, subject = '', body = '', cc, bcc } = {}, options = {}) {
     const state = await getIntegrationState(supabase, { force: options.forceRefresh });
     const toast = typeof options.onNotice === 'function' ? options.onNotice : () => {};
+
+    if (state.demo) {
+        toast(DEMO_OFF_TOAST, 'info');
+        return { mode: 'demo', ok: false };
+    }
 
     if (!state.orgEnabled) {
         return openMailto({ to, subject, body });
@@ -166,6 +197,10 @@ export async function sendEmail(supabase, { to, subject = '', body = '', cc, bcc
 }
 
 export async function listCalendarEvents(supabase, opts = {}) {
+    const state = await getIntegrationState(supabase);
+    if (state.demo) {
+        return { events: demoEventsInRange(opts.start, opts.end) };
+    }
     const params = new URLSearchParams();
     if (opts.calendarId) params.set('calendarId', opts.calendarId);
     if (opts.limit != null) params.set('limit', String(opts.limit));
@@ -176,6 +211,10 @@ export async function listCalendarEvents(supabase, opts = {}) {
 }
 
 export async function listCalendars(supabase, opts = {}) {
+    const state = await getIntegrationState(supabase);
+    if (state.demo) {
+        return { data: [{ id: 'demo', name: 'Google (bryan@tenworks demo)', is_primary: true }] };
+    }
     const params = new URLSearchParams();
     if (opts.limit != null) params.set('limit', String(opts.limit));
     const qs = params.toString();
@@ -185,6 +224,10 @@ export async function listCalendars(supabase, opts = {}) {
 export async function createCalendarEvent(supabase, event = {}, options = {}) {
     const state = await getIntegrationState(supabase, { force: options.forceRefresh });
     const toast = typeof options.onNotice === 'function' ? options.onNotice : () => {};
+    if (state.demo) {
+        toast(DEMO_OFF_TOAST, 'info');
+        return { mode: 'demo', ok: false };
+    }
     if (!state.orgEnabled || !state.connected) {
         toast(
             state.orgEnabled
@@ -205,6 +248,10 @@ export async function createCalendarEvent(supabase, event = {}, options = {}) {
 export async function updateCalendarEvent(supabase, event = {}, options = {}) {
     const state = await getIntegrationState(supabase, { force: options.forceRefresh });
     const toast = typeof options.onNotice === 'function' ? options.onNotice : () => {};
+    if (state.demo) {
+        toast(DEMO_OFF_TOAST, 'info');
+        return { mode: 'demo', ok: false };
+    }
     if (!state.orgEnabled || !state.connected) {
         toast(
             state.orgEnabled
@@ -228,6 +275,7 @@ export async function updateCalendarEvent(supabase, event = {}, options = {}) {
 }
 
 export function emailActionLabel(state) {
+    if (state?.demo) return 'Send Email';
     if (state?.orgEnabled && state?.connected) return 'Send Email';
     return 'Send with Email Client';
 }

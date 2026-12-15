@@ -11623,6 +11623,51 @@ tr.deep-link-highlight > td { background: rgba(212,175,106,0.10) !important; }
     .cc-month-day-panel { width: 100%; }
 }
 
+.cc-calendar-item { cursor: pointer; }
+.cc-calendar-status {
+    margin: 0;
+    padding: 0.35rem 0.85rem 0;
+    font-size: 0.78rem;
+    color: var(--primary-gold, #d6ad81);
+}
+.demo-page { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.demo-page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; flex-wrap: wrap; }
+.demo-page-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.demo-connected { margin: 0.2rem 0 0; color: var(--primary-gold, #d6ad81); font-size: 0.85rem; }
+.demo-range { margin: 0; color: var(--text-medium); font-size: 0.85rem; }
+.demo-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.5rem; min-width: 0; }
+.demo-day { min-width: 0; border: 1px solid var(--border-color); background: var(--bg-dark); padding: 0.5rem; }
+.demo-day h2 { margin: 0 0 0.4rem; font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-medium); }
+.demo-day-empty { margin: 0; color: var(--text-dim); font-size: 0.75rem; }
+.demo-event { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; width: 100%; margin: 0 0 0.35rem; padding: 0.4rem; border: 1px solid var(--border-color); background: var(--bg-light); color: inherit; text-align: left; cursor: pointer; }
+.demo-event-time { font-size: 0.72rem; color: var(--text-medium); }
+.demo-event-title { font-size: 0.8rem; line-height: 1.3; color: var(--text-light); overflow-wrap: anywhere; }
+.demo-detail, .demo-mail-thread { border: 1px solid var(--border-color); background: var(--bg-dark); padding: 0.9rem 1rem; min-width: 0; }
+.demo-detail h2, .demo-mail-thread h2 { margin: 0 0 0.4rem; font-size: 1.05rem; color: var(--text-light); overflow-wrap: anywhere; }
+.demo-detail-when, .demo-detail-where { margin: 0.15rem 0; color: var(--text-medium); font-size: 0.85rem; }
+.demo-detail-body { margin: 0.6rem 0; color: var(--text-light); line-height: 1.4; }
+.demo-mail { display: grid; grid-template-columns: minmax(220px, 340px) minmax(0, 1fr); gap: 0.75rem; min-width: 0; align-items: start; }
+.demo-mail-list { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border-color); max-height: calc(100vh - 180px); overflow: auto; }
+.demo-thread, .demo-mail-row { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; padding: 0.65rem 0.75rem; border: 0; border-bottom: 1px solid var(--border-color); background: transparent; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.demo-thread.is-unread .demo-thread-subject, .demo-thread.is-unread .demo-thread-from { font-weight: 650; }
+.demo-thread.is-active { background: rgba(214, 173, 129, 0.12); }
+.demo-thread-top { display: flex; justify-content: space-between; gap: 0.5rem; }
+.demo-thread-from, .demo-mail-from { color: var(--text-light); font-size: 0.85rem; }
+.demo-thread-time, .demo-mail-time { color: var(--text-medium); font-size: 0.72rem; white-space: nowrap; }
+.demo-thread-subject, .demo-mail-subject { color: var(--text-light); font-size: 0.85rem; overflow-wrap: anywhere; }
+.demo-thread-preview { color: var(--text-medium); font-size: 0.75rem; line-height: 1.35; overflow-wrap: anywhere; }
+.demo-message { padding: 0.65rem 0; border-top: 1px solid var(--border-color); }
+.demo-message header { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; color: var(--text-medium); font-size: 0.78rem; }
+.demo-message p { margin: 0.35rem 0 0; color: var(--text-light); line-height: 1.45; }
+.demo-back { margin-bottom: 0.6rem; }
+@media (max-width: 900px) {
+    .demo-week { grid-template-columns: 1fr; }
+    .demo-mail { grid-template-columns: 1fr; }
+    .demo-mail-list { max-height: none; }
+    .demo-mail.is-reading .demo-mail-list { display: none; }
+    .demo-mail:not(.is-reading) .demo-mail-thread { display: none; }
+}
+
 /* Stacked Command Center (through 1280px, including iPad landscape): the
    briefing and Tasks row must keep a real height instead of collapsing to
    the header. Later than the card's min-height: 0 so it wins. */

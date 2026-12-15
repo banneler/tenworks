@@ -11,6 +11,7 @@ import {
     getIntegrationState,
     startConnect,
 } from './integrations.js';
+import { DEMO_CONNECTED_LABEL, DEMO_OFF_TOAST } from './demo-mode.js';
 
 const SETTINGS_RETURN_TO = '/ai-admin.html?tab=integrations';
 
@@ -225,6 +226,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!integrationState.orgEnabled) {
             statusEl.textContent = 'Email and calendar are turned off for the shop. An admin can turn them on under Admin → System Settings.';
             actionsEl.innerHTML = '';
+            return;
+        }
+        if (integrationState.demo) {
+            statusEl.textContent = DEMO_CONNECTED_LABEL;
+            actionsEl.innerHTML = `
+                <a class="btn-primary" href="inbox.html"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Open inbox</a>
+                <a class="btn-secondary" href="calendar.html"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i> Open calendar</a>
+                <button type="button" class="btn-secondary" id="settings-integrations-sync-btn"><i class="fas fa-rotate" aria-hidden="true"></i> Sync</button>
+                <button type="button" class="btn-danger" id="settings-integrations-disconnect-btn"><i class="fas fa-link-slash" aria-hidden="true"></i> Disconnect</button>
+            `;
+            const toastOff = () => showToast(DEMO_OFF_TOAST, 'info');
+            actionsEl.querySelector('#settings-integrations-sync-btn')?.addEventListener('click', toastOff);
+            actionsEl.querySelector('#settings-integrations-disconnect-btn')?.addEventListener('click', toastOff);
             return;
         }
         const providerLabel = integrationState.provider === 'microsoft' ? 'Outlook' : integrationState.provider === 'google' ? 'Google' : '';

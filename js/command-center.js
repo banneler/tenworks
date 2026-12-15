@@ -589,6 +589,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                         { to: contact.email, subject: finalSubject, body: finalMessage },
                         { onNotice: (msg, type) => showToast(msg, type) }
                     );
+                    if (result?.mode === 'demo') return;
                     await completeStep(csId, `Email Sent: ${finalSubject}`);
                 },
                 true,

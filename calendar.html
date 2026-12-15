@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta name="description" content="TenWorks calendar week.">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TenWorks Calendar</title>
+    <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="theme-dark" data-nav="crm">
+    <div id="global-loader-overlay" class="global-loader-overlay active" aria-live="polite" aria-busy="true">
+        <div class="global-loader-content">
+            <div class="global-loader-spinner" aria-hidden="true">
+                <img src="assets/logo.svg" alt="" class="global-loader-logo-spin" width="80" height="80">
+            </div>
+            <p class="global-loader-text">Loading…</p>
+        </div>
+    </div>
+    <div class="crm-container">
+        <nav class="nav-sidebar" id="nav-container"><script>(function(){try{if(localStorage.getItem('crm-nav-collapsed')==='1')document.getElementById('nav-container').classList.add('nav-sidebar-collapsed');}catch(e){}})();</script></nav>
+        <main class="content-area">
+            <div class="content-view active-view demo-page">
+                <div class="demo-page-header">
+                    <div>
+                        <h1 class="page-title">Calendar</h1>
+                        <p id="calendar-status" class="demo-connected hidden"></p>
+                    </div>
+                    <div class="demo-page-actions">
+                        <button type="button" id="calendar-prev" class="btn-secondary" aria-label="Previous week">Prev</button>
+                        <button type="button" id="calendar-this" class="btn-secondary">This week</button>
+                        <button type="button" id="calendar-next" class="btn-secondary" aria-label="Next week">Next</button>
+                        <button type="button" id="calendar-sync" class="btn-secondary"><i class="fas fa-rotate"></i> Sync</button>
+                        <button type="button" id="calendar-create" class="btn-primary"><i class="fas fa-plus"></i> Create event</button>
+                    </div>
+                </div>
+                <p id="calendar-range" class="demo-range"></p>
+                <div id="calendar-week" class="demo-week"></div>
+                <div id="calendar-detail" class="demo-detail hidden"></div>
+                <div id="calendar-connect" class="nylas-connect-empty hidden"></div>
+            </div>
+        </main>
+    </div>
+    <div id="modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-content">
+            <h3 id="modal-title"></h3>
+            <div id="modal-body"></div>
+            <div id="modal-actions" class="modal-actions"></div>
+        </div>
+    </div>
+    <script src="js/nav-loader.js"></script>
+    <script type="module" src="js/demo-calendar.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 import { json } from '../../_lib/http.mjs';
 import { requireUser } from '../../_lib/auth.mjs';
 import { fail, readJson } from '../../_lib/integration-http.mjs';
+import { isDemoAccount } from '../../_lib/demo-mode.mjs';
 import {
   appendEmailSignature,
   assertOrgIntegrationsEnabled,
@@ -17,6 +18,9 @@ export function OPTIONS() {
 export async function POST(req) {
   const auth = await requireUser(req);
   if (auth.response) return auth.response;
+  if (isDemoAccount(auth.user)) {
+    return json({ error: 'Demo mode: sending is off', code: 'demo' }, 409);
+  }
   try {
     await assertOrgIntegrationsEnabled();
     const integration = await getUserIntegration(auth.user.id);
