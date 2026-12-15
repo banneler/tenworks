@@ -17,14 +17,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     let state = {
         currentUser: null,
-        talent: [],
         trades: [],
         machines: [],
         templates: [],
         template_tasks: []
     };
 
-    const talentList = document.getElementById("settings-talent-list");
     const tradesList = document.getElementById("settings-trades-list");
     const machinesList = document.getElementById("settings-machines-list");
     const templatesList = document.getElementById("settings-templates-list");
@@ -37,15 +35,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         try {
-            const [talentRes, tradesRes, machinesRes, templatesRes, templateTasksRes] = await Promise.all([
-                supabase.from('shop_talent').select('*').order('name'),
+            const [tradesRes, machinesRes, templatesRes, templateTasksRes] = await Promise.all([
                 supabase.from('shop_trades').select('*').order('name'),
                 supabase.from('shop_machines').select('*').order('name'),
                 supabase.from('project_templates').select('*').order('name'),
                 supabase.from('project_template_tasks').select('*').order('sort_order')
             ]);
 
-            state.talent = talentRes.data || [];
             state.trades = tradesRes.data || [];
             state.machines = machinesRes.data || [];
             state.templates = templatesRes.data || [];
@@ -62,78 +58,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     function renderDashboard() {
-        renderTalent();
         renderTrades();
         renderMachines();
         renderTemplates();
-    }
-
-    // --- TALENT ---
-    function renderTalent() {
-        if (!talentList) return;
-        talentList.innerHTML = state.talent.map(t => `
-            <div class="settings-list-item">
-                <div>
-                    <div class="settings-list-item-title">${t.name} ${!t.active ? '<span style="color:var(--danger-red); font-size:0.8rem;">(Inactive)</span>' : ''}</div>
-                    <div class="settings-list-item-meta">${t.hours_per_week} hrs/wk</div>
-                </div>
-                <div class="settings-actions">
-                    <button class="btn-secondary btn-icon-only" onclick="window.editTalent(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>
-                </div>
-            </div>
-        `).join('') || '<p style="color:var(--text-dim); padding:10px;">No talent found.</p>';
-    }
-
-    window.editTalent = (id) => {
-        const t = state.talent.find(x => x.id === id);
-        if (!t) return;
-        openTalentModal(t);
-    };
-
-    document.getElementById('btn-add-talent')?.addEventListener('click', () => openTalentModal());
-
-    function openTalentModal(existing = null) {
-        const title = existing ? 'Edit Talent' : 'Add Talent';
-        showModal(title, `
-            <div class="form-grid">
-                <div style="grid-column: 1 / -1;">
-                    <label>Name</label>
-                    <input type="text" id="modal-t-name" class="form-control" value="${existing ? existing.name : ''}">
-                </div>
-                <div>
-                    <label>Hours Per Week</label>
-                    <input type="number" id="modal-t-hours" class="form-control" value="${existing ? existing.hours_per_week : 40}">
-                </div>
-                <div>
-                    <label>Status</label>
-                    <select id="modal-t-active" class="form-control">
-                        <option value="true" ${existing && existing.active !== false ? 'selected' : ''}>Active</option>
-                        <option value="false" ${existing && existing.active === false ? 'selected' : ''}>Inactive</option>
-                    </select>
-                </div>
-            </div>
-        `, async (modalBody) => {
-            const name = modalBody.querySelector('#modal-t-name').value.trim();
-            const hours = parseInt(modalBody.querySelector('#modal-t-hours').value) || 40;
-            const active = modalBody.querySelector('#modal-t-active').value === 'true';
-
-            if (!name) { showToast('Name is required', 'error'); return false; }
-
-            const payload = { name, hours_per_week: hours, active };
-
-            let error;
-            if (existing) {
-                const res = await supabase.from('shop_talent').update(payload).eq('id', existing.id);
-                error = res.error;
-            } else {
-                const res = await supabase.from('shop_talent').insert(payload);
-                error = res.error;
-            }
-
-            if (error) { showToast(error.message, 'error'); return false; }
-            loadAllData();
-            return true;
-        });
     }
 
     // --- TRADES ---

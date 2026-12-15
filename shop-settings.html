@@ -19,8 +19,31 @@
     <style>
         .settings-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 20px;
+            align-items: start;
+        }
+        .settings-grid > .section-card {
+            min-width: 0;
+        }
+        .settings-grid > .settings-grid-span {
+            grid-column: 1 / -1;
+        }
+        .settings-grid .section-card-header {
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .settings-grid .section-title {
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+        .settings-grid .section-card-header .btn-primary {
+            flex: 0 0 auto;
+        }
+        @media (max-width: 768px) {
+            .settings-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
         }
         .settings-list-item {
             display: flex;
@@ -68,17 +91,6 @@
                 </div>
 
                 <div class="settings-grid">
-                    <!-- Shop Talent -->
-                    <div class="section-card">
-                        <div class="section-card-header">
-                            <h2 class="section-title">Crew</h2>
-                        </div>
-                        <div class="section-card-body">
-                            <p style="color:var(--text-medium);">Names, skills, rates, and time off are on the People page.</p>
-                            <a href="people.html" class="btn-primary" style="display:inline-block;">Open People</a>
-                        </div>
-                    </div>
-
                     <!-- Shop Trades / Resources -->
                     <div class="section-card">
                         <div class="section-card-header" style="display: flex; justify-content: space-between; align-items: center;">
@@ -102,7 +114,7 @@
                     </div>
 
                     <!-- Project Templates -->
-                    <div class="section-card">
+                    <div class="section-card settings-grid-span">
                         <div class="section-card-header" style="display: flex; justify-content: space-between; align-items: center;">
                             <h2 class="section-title">Project Templates</h2>
                             <button id="btn-add-template" class="btn-primary" style="padding: 4px 10px; font-size: 0.85rem;"><i class="fas fa-plus"></i> Add</button>
