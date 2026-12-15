@@ -1335,7 +1335,7 @@ function renderChangeOrderList() {
         if (status === 'pending_approval' && state.isAdmin) {
             actions.push(`<button type="button" class="btn-primary project-co-action" data-co-action="approve" data-co-id="${co.id}">Approve</button>`);
         }
-        if (status === 'approved') {
+        if (status === 'approved' && state.isAdmin) {
             actions.push(`<button type="button" class="btn-secondary project-co-action" data-co-action="send" data-co-id="${co.id}">Send to client</button>`);
         }
         if (status === 'draft' || status === 'pending' || status === 'pending_approval') {
