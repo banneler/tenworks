@@ -270,3 +270,84 @@
     background: var(--primary-blue);
     transition: width 0.3s ease;
 }
+
+/* iOS WebKit paints native selects white unless color-scheme is set. */
+.mobile-app,
+.mobile-app select,
+.mobile-app select.mobile-select,
+.mobile-app select.mobile-input,
+.mobile-app select option {
+    color-scheme: dark;
+}
+.mobile-app select.mobile-select,
+.mobile-app select.mobile-input,
+.mobile-app #demo-role-select,
+.mobile-app #mobile-demo-role,
+.mobile-app #mobile-update-status,
+.mobile-app #mobile-reassign-talent {
+    background-color: #121212;
+    color: #f4f4f5;
+}
+.mobile-app select option {
+    background-color: #121212;
+    color: #f4f4f5;
+}
+
+.mobile-btn,
+.mobile-input,
+.mobile-materials-toggle,
+#mobile-logout-btn,
+#mobile-user-menu,
+#demo-role-select,
+#mobile-demo-role {
+    min-height: 44px;
+    box-sizing: border-box;
+}
+#mobile-user-menu {
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+#mobile-logout-btn,
+.mobile-materials-strip .mobile-btn,
+#demo-role-select,
+#mobile-demo-role {
+    min-height: 44px !important;
+    padding: 10px 12px !important;
+}
+.mobile-task-people {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.mobile-task-person {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.mobile-task-person-name {
+    flex: 1 1 8rem;
+    min-width: 0;
+    color: var(--text-bright);
+}
+.mobile-task-person-status {
+    color: var(--text-dim);
+    font-size: 0.85rem;
+}
+.mobile-task-person .mobile-btn {
+    flex: 0 0 auto;
+}
+.mobile-materials-toggle {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    color: var(--primary-gold);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
