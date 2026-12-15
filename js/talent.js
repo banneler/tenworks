@@ -224,6 +224,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             const color = getTradeColor(task.trade_id);
             card.style.borderTopColor = color;
+            const tradeLabel = String(task.shop_trades?.name || '').trim();
 
             const total = task.estimated_hours || 8;
             const booked = task.hours_booked || 0;
@@ -237,9 +238,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             card.innerHTML = `
                 <div>
                     <div class="talent-pool-card-header">
-                        <span class="talent-pool-trade" style="color:${color};">
-                            ${task.shop_trades?.name || 'Task'}
-                        </span>
+                        <span class="talent-pool-trade" style="color:${color};">${tradeLabel}</span>
                         <span class="talent-pool-hours-pill">
                             ${formatHours(booked)} / ${formatHours(total)} hrs
                         </span>
@@ -914,7 +913,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         ).join('');
         showModal('Capacity report (timeline window)', `
             <p class="talent-capacity-intro">Booked vs capacity by week, then person. Window starts ${rangeStart.format('MMM D')} for ${weeks.length} week(s), based on the current timeline horizon.</p>
-            <p class="talent-capacity-intro">Capacity = ${DEFAULT_HOURS_PER_WEEK}h/week default (or <code>hours_per_week</code> on talent).</p>
+            <p class="talent-capacity-intro">Capacity = ${DEFAULT_HOURS_PER_WEEK}h/week by default, or each person's weekly hours.</p>
             ${overloadPeople > 0 ? `<p class="talent-capacity-over-summary">${overloadPeople} person(s) over capacity in this range.</p>` : ''}
             <div class="talent-capacity-table-wrap">
                 <table class="bom-table talent-capacity-table">
