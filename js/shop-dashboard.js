@@ -173,44 +173,42 @@ function renderGantt() {
         return;
     }
 
-    const naturalBar = 22;
-    const naturalGap = 4;
-    const naturalPad = 6;
-    const naturalRow = (lanes) => naturalPad * 2 + lanes * naturalBar + Math.max(0, lanes - 1) * naturalGap;
-    const minRow = 26;
-    let visibleProjects = ranked.slice();
-    const minTotal = (list) => list.reduce((sum, item) => sum + Math.max(minRow, item.laneCount * 14), 0);
-    while (visibleProjects.length > 1 && minTotal(visibleProjects) > available) {
-        const last = visibleProjects[visibleProjects.length - 1];
-        const huttonAtEnd = String(last.proj.name) === 'Hutton Headquarters' && visibleProjects.length > 1;
-        if (huttonAtEnd) visibleProjects.splice(visibleProjects.length - 2, 1);
-        else visibleProjects.pop();
-    }
-    const naturalTotal = visibleProjects.reduce((sum, item) => sum + naturalRow(item.laneCount), 0);
-    const scale = naturalTotal > available ? available / naturalTotal : 1;
-
-    const rowHeights = visibleProjects.map(item => Math.max(minRow, Math.floor(naturalRow(item.laneCount) * scale)));
-    let slack = available - rowHeights.reduce((sum, height) => sum + height, 0);
-    for (let i = rowHeights.length - 1; i >= 0 && slack < 0; i--) {
-        const cut = Math.min(rowHeights[i] - minRow, -slack);
-        rowHeights[i] -= cut;
-        slack += cut;
-    }
+    const labelRow = 44;
+    const barMin = 20;
+    const barGap = 4;
+    const barPad = 6;
+    const moreNoteHeight = 28;
+    const rowHeightFor = (lanes) => Math.max(labelRow, barPad * 2 + lanes * barMin + Math.max(0, lanes - 1) * barGap);
+    const fitCount = (reserveNote) => {
+        const budget = available - (reserveNote ? moreNoteHeight : 0);
+        let used = 0;
+        let count = 0;
+        for (const item of ranked) {
+            const height = rowHeightFor(item.laneCount);
+            if (used + height > budget) break;
+            used += height;
+            count += 1;
+        }
+        return count;
+    };
+    let visibleCount = fitCount(false);
+    if (visibleCount < ranked.length) visibleCount = fitCount(true);
+    const visibleProjects = ranked.slice(0, visibleCount);
+    const hiddenCount = ranked.length - visibleCount;
 
     let currentY = 0;
-    visibleProjects.forEach((item, index) => {
+    visibleProjects.forEach((item) => {
         const { proj, pTasks, laneCount } = item;
-        const rowHeight = rowHeights[index];
-        const pad = Math.max(3, Math.round(naturalPad * scale));
-        const gap = Math.max(2, Math.round(naturalGap * scale));
-        const barHeight = Math.max(10, Math.floor((rowHeight - pad * 2 - gap * (laneCount - 1)) / laneCount));
+        const rowHeight = rowHeightFor(laneCount);
+        const pad = barPad;
+        const gap = barGap;
+        const barHeight = barMin;
 
         const sbRow = document.createElement('div');
         sbRow.className = 'tv-row';
         sbRow.style.height = `${rowHeight}px`;
         const statusColor = proj.status === 'In Progress' ? 'var(--primary-blue)' : '#888';
-        const nameSize = rowHeight < 40 ? '0.85rem' : '1.1rem';
-        sbRow.innerHTML = `<div class="tv-row-header" style="font-size:${nameSize}">${proj.name}</div><div class="tv-row-sub" style="color:${statusColor}">${proj.status}</div>`;
+        sbRow.innerHTML = `<div class="tv-row-header">${proj.name}</div><div class="tv-row-sub" style="color:${statusColor}">${proj.status}</div>`;
         sidebar.appendChild(sbRow);
 
         // Timeline Row
@@ -251,7 +249,7 @@ function renderGantt() {
             bar.style.height = `${barHeight}px`;
             bar.style.backgroundColor = TRADE_COLORS[task.trade_id] || '#555';
             bar.style.zIndex = 5;
-            bar.style.fontSize = barHeight < 16 ? '0.62rem' : '0.75rem';
+            bar.style.fontSize = '0.75rem';
             bar.style.padding = '0 4px';
 
             const percent = task.estimated_hours ? (task.actual_hours / task.estimated_hours) : 0;
@@ -281,6 +279,13 @@ function renderGantt() {
         body.appendChild(tlRow);
         currentY += rowHeight; 
     });
+
+    if (hiddenCount > 0) {
+        const more = document.createElement('div');
+        more.className = 'tv-gantt-more';
+        more.textContent = `+${hiddenCount} more`;
+        sidebar.appendChild(more);
+    }
 }
 
 function packTasks(tasks) {
@@ -336,7 +341,7 @@ function renderMatrix() {
             const shiftStart = 6;
             const shiftHours = 12;
             const shiftEnd = shiftStart + shiftHours;
-            let currentHour = 7;
+            let currentHour = 6;
 
             todaysWork.forEach(a => {
                 if (currentHour >= shiftEnd) return;
