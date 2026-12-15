@@ -3,7 +3,6 @@ docs/
 supabase/
 scripts/
 tests/
-proposal_templates/
 *.md
 *.code-workspace
 verify_contracts.sh
