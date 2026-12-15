@@ -306,4 +306,5 @@ begin
 end $$;
 
 revoke all on function public.claim_scope_scan_attempt(uuid) from public, anon;
+revoke execute on function public.claim_scope_scan_attempt(uuid) from authenticated;
 grant execute on function public.claim_scope_scan_attempt(uuid) to service_role;
