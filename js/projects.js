@@ -1338,7 +1338,8 @@ function renderChangeOrderList() {
         if (status === 'approved' && state.isAdmin) {
             actions.push(`<button type="button" class="btn-secondary project-co-action" data-co-action="send" data-co-id="${co.id}">Send to client</button>`);
         }
-        if (status === 'draft' || status === 'pending' || status === 'pending_approval') {
+        const locked = status === 'approved' || status === 'sent_to_client' || status === 'client_approved' || status === 'client_rejected';
+        if ((status === 'draft' || status === 'pending' || status === 'pending_approval') || (locked && state.isAdmin)) {
             actions.push(`<button type="button" class="btn-secondary project-co-remove-btn" data-co-action="remove" data-co-id="${co.id}">Remove</button>`);
         }
         const days = co.schedule_impact_days == null ? '' : ` · ${co.schedule_impact_days} days`;
