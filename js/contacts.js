@@ -1,7 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, formatDate, formatMonthYear, formatSimpleDate, parseCsvRow, themes, setupModalListeners, showModal, hideModal, updateActiveNavLink, setupUserMenuAndAuth, loadSVGs, addDays, showToast, setupGlobalSearch, checkAndSetNotifications, initializeAppState, getState, runWhenNavReady, hideGlobalLoader, invokeApi, friendlyAiError } from './shared_constants.js';
 import { emailActionLabel, getIntegrationState, sendEmail } from './integrations.js';
-import { isDemoMode } from './demo-mode.js';
-import { demoThreads, formatDemoWhen } from './demo-data.js';
 
 document.addEventListener("DOMContentLoaded", async () => {
     const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -80,22 +78,6 @@ document.addEventListener("DOMContentLoaded", async () => {
             result = result.replace(/\[Account\]/gi, account.name || '');
         }
         return result;
-    }
-
-    function renderDemoContactEmails() {
-        const list = document.getElementById('contact-emails-list');
-        if (!list) return;
-        if (!isDemoMode({ user: state.currentUser, search: window.location.search })) {
-            return;
-        }
-        const threads = demoThreads().slice(0, 4);
-        list.innerHTML = threads.map((thread) => `
-            <a class="demo-mail-row" href="inbox.html?thread=${encodeURIComponent(thread.id)}">
-                <span class="demo-mail-from">${thread.fromName.replace(/</g, '')}</span>
-                <span class="demo-mail-subject">${thread.subject.replace(/</g, '')}</span>
-                <span class="demo-mail-time">${formatDemoWhen(thread.when)}</span>
-            </a>
-        `).join('');
     }
 
     function renderContactNextStep(contact, activeSequence, sequence) {
@@ -496,7 +478,6 @@ document.addEventListener("DOMContentLoaded", async () => {
                     contactActivitiesList.appendChild(item);
                 });
             }
-            renderDemoContactEmails();
             
             const activeSequence = state.contact_sequences.find(cs => cs.contact_id === contact.id && cs.status === "Active");
             if (sequenceEnrollmentText && ringChartText) {

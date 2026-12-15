@@ -230,15 +230,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         if (integrationState.demo) {
             statusEl.textContent = DEMO_CONNECTED_LABEL;
-            actionsEl.innerHTML = `
-                <a class="btn-primary" href="inbox.html"><i class="fa-solid fa-inbox" aria-hidden="true"></i> Open inbox</a>
-                <a class="btn-secondary" href="calendar.html"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i> Open calendar</a>
-                <button type="button" class="btn-secondary" id="settings-integrations-sync-btn"><i class="fas fa-rotate" aria-hidden="true"></i> Sync</button>
-                <button type="button" class="btn-danger" id="settings-integrations-disconnect-btn"><i class="fas fa-link-slash" aria-hidden="true"></i> Disconnect</button>
-            `;
-            const toastOff = () => showToast(DEMO_OFF_TOAST, 'info');
-            actionsEl.querySelector('#settings-integrations-sync-btn')?.addEventListener('click', toastOff);
-            actionsEl.querySelector('#settings-integrations-disconnect-btn')?.addEventListener('click', toastOff);
+            actionsEl.innerHTML = `<button type="button" class="btn-danger" id="settings-integrations-disconnect-btn"><i class="fas fa-link-slash" aria-hidden="true"></i> Disconnect</button>`;
+            actionsEl.querySelector('#settings-integrations-disconnect-btn')?.addEventListener('click', async () => {
+                if (!confirm('Disconnect your email and calendar account?')) return;
+                showToast(DEMO_OFF_TOAST, 'info');
+            });
             return;
         }
         const providerLabel = integrationState.provider === 'microsoft' ? 'Outlook' : integrationState.provider === 'google' ? 'Google' : '';

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { isDemoAccount } from '../../api/_lib/demo-mode.mjs';
 import { demoEvents, demoThreads } from '../../js/demo-data.js';
-import { DEMO_CONNECTED_LABEL, DEMO_OFF_TOAST, isDemoAccount as isDemoAccountClient, isDemoMode } from '../../js/demo-mode.js';
+import { DEMO_CONNECTED_LABEL, DEMO_OFF_TOAST, DEMO_USER_ID, isDemoAccount, isDemoMode } from '../../js/demo-mode.js';
 import { clearIntegrationStateCache, getIntegrationState, listCalendarEvents, sendEmail } from '../../js/integrations.js';
 
 function user(name) {
@@ -44,13 +43,12 @@ describe('demo mode gating', () => {
         calls.length = 0;
     });
 
-    it('turns on for Bryan Anneler and for ?demo=1, and leaves other users off', () => {
-        const demoUser = { ...user('Bryan Anneler'), id: '0d7fbfd9-1a54-4805-a390-dc4596508760', email: 'zz-demo+20261215@constellation-crm.com' };
-        assert.equal(isDemoAccountClient(demoUser), true);
+    it('turns on for the demo user id and for ?demo=1, and leaves other users off', () => {
+        const demoUser = demoLogin();
+        assert.equal(DEMO_USER_ID, '0d7fbfd9-1a54-4805-a390-dc4596508760');
         assert.equal(isDemoAccount(demoUser), true);
-        assert.equal(isDemoAccountClient(user('Bryan Anneler')), false);
-        assert.equal(isDemoAccountClient(user('ZZ Demo')), false);
-        assert.equal(isDemoAccountClient(user('Ada Nguyen')), false);
+        assert.equal(isDemoAccount(user('Bryan Anneler')), false);
+        assert.equal(isDemoAccount({ id: 'someone-else', email: 'zz-demo+20261215@constellation-crm.com', user_metadata: { full_name: 'Bryan Anneler' } }), false);
         assert.equal(isDemoMode({ user: user('Ada Nguyen'), search: '' }), false);
         assert.equal(isDemoMode({ user: user('Ada Nguyen'), search: '?demo=1' }), true);
         assert.equal(isDemoMode({ user: demoUser, search: '' }), true);

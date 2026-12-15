@@ -1,7 +1,6 @@
 import { json } from '../../_lib/http.mjs';
 import { requireUser } from '../../_lib/auth.mjs';
 import { fail, readJson } from '../../_lib/integration-http.mjs';
-import { isDemoAccount } from '../../_lib/demo-mode.mjs';
 import {
   assertOrgIntegrationsEnabled,
   createEvent,
@@ -54,7 +53,6 @@ function resolveListCalendarIds(calendarIdParam, calendarsResult, colorByCalenda
 async function requireConnected(req) {
   const auth = await requireUser(req);
   if (auth.response) return auth;
-  if (isDemoAccount(auth.user)) return { demo: true, user: auth.user };
   await assertOrgIntegrationsEnabled();
   const integration = await getUserIntegration(auth.user.id);
   if (!integration || integration.status !== 'connected' || !integration.nylas_grant_id) {
@@ -76,7 +74,6 @@ export async function GET(req) {
   try {
     const gate = await requireConnected(req);
     if (gate.response) return gate.response;
-    if (gate.demo) return json({ events: [], demo: true });
     const { integration } = gate;
     const url = new URL(req.url);
     const calendarIdParam = url.searchParams.get('calendarId');
@@ -208,7 +205,6 @@ export async function GET(req) {
 async function writeEvent(req) {
   const gate = await requireConnected(req);
   if (gate.response) return gate.response;
-  if (gate.demo) return json({ error: 'Demo mode: sending is off', code: 'demo' }, 409);
   const { integration } = gate;
   const body = await readJson(req);
   if (!body.title && !body.description && req.method === 'POST') {
