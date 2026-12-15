@@ -11,6 +11,7 @@ import {
     showToast
 } from './shared_constants.js';
 import { mountTimeRequests } from './time-requests-ui.js';
+import { mountTimeApprovals } from './time-entry-ui.js';
 import { talentLoginStatus } from './time-extension.js';
 import { coverageBlock, placementBlock, renderSuggestionCard, suggestCrew } from './schedule-suggestions.js';
 
@@ -196,6 +197,18 @@ document.addEventListener("DOMContentLoaded", async () => {
             accessToken: state.accessToken,
             userId: user.id,
         });
+        const me = state.talent.find((person) => String(person.auth_user_id) === String(user.id));
+        const approvalPanel = document.getElementById('time-approval-panel');
+        if (state.isOps || me?.is_leader === true) {
+            void mountTimeApprovals({
+                supabase,
+                element: approvalPanel,
+                showToast,
+                people: state.talent,
+            });
+        } else if (approvalPanel) {
+            approvalPanel.innerHTML = '';
+        }
     }
 
     function recalcStagingLane() {
