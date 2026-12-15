@@ -11,8 +11,10 @@ import {
     loadSVGs,
     setupGlobalSearch,
     runWhenNavReady,
-    hideGlobalLoader
+    hideGlobalLoader,
+    invokeApi
 } from './shared_constants.js';
+import { buildScopeBaseline } from './scope-flags.js';
 import { openSharedProjectLaunchModal } from './project_launch_shared.js';
 import {
     changeOrderStatusLabel,
@@ -208,7 +210,7 @@ async function loadProjectDetails(projectId) {
         state.linkedProposal = prop || null;
     }
 
-    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes, crewRes, adminRes] = await Promise.all([
+    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes, crewRes, adminRes, opsRes, baselineRes, flagRes] = await Promise.all([
         supabase.from('project_tasks').select('*').eq('project_id', projectId).order('start_date'),
         supabase.from('project_contacts').select('role, contacts(id, first_name, last_name, email, phone)').eq('project_id', projectId),
         supabase.from('project_notes').select('*').eq('project_id', projectId).order('created_at', { ascending: false }),
@@ -217,6 +219,9 @@ async function loadProjectDetails(projectId) {
         supabase.from('project_change_orders').select('*').eq('project_id', projectId).order('created_at', { ascending: true }),
         supabase.from('shop_talent').select('id, name').eq('active', true).order('name'),
         supabase.rpc('is_admin'),
+        supabase.rpc('is_ops'),
+        supabase.from('project_scope_baselines').select('*').eq('project_id', projectId).maybeSingle(),
+        supabase.from('scope_flags').select('*').eq('project_id', projectId).eq('source_type', 'note'),
     ]);
 
     state.tasks = tasksRes.data || [];
@@ -248,6 +253,9 @@ async function loadProjectDetails(projectId) {
     state.changeOrders = changeOrdersRes.data || [];
     state.crewOptions = crewRes.data || [];
     state.isAdmin = adminRes.data === true;
+    state.canEditBaseline = opsRes.data === true;
+    state.scopeBaseline = baselineRes.error ? null : (baselineRes.data || null);
+    state.scopeFlags = flagRes.error ? [] : (flagRes.data || []);
 
     renderDetailView();
 }
@@ -454,6 +462,7 @@ function renderDetailView() {
     renderFiles();
     renderLogs();
     renderBOM();
+    renderScopeBaseline();
 }
 
 function renderTaskList() {
@@ -931,6 +940,7 @@ function renderFiles() {
 
 function renderLogs() {
     const list = document.getElementById('log-feed');
+    const flags = new Map((state.scopeFlags || []).map((flag) => [String(flag.source_id), flag]));
     list.innerHTML = state.notes.map(n => {
         let initials = 'TW';
         if(n.author_name) {
@@ -941,19 +951,64 @@ function renderLogs() {
                  initials = n.author_name.substring(0,2).toUpperCase();
              }
         }
+        const flag = flags.get(String(n.id));
+        const flagHtml = flag && flag.status === 'open' ? `
+            <div style="margin-top:10px; padding:10px; border:1px solid var(--warning-yellow); border-radius:6px;">
+                <strong>Possible scope change: needs review</strong>
+                ${flag.evidence ? `<div style="margin-top:6px; color:var(--text-bright);">“${escHtml(flag.evidence)}”</div>` : ''}
+                ${flag.reason ? `<div style="margin-top:6px; color:var(--text-medium);">${escHtml(flag.reason)}</div>` : ''}
+                <div style="display:flex; gap:8px; margin-top:8px;">
+                    <button type="button" class="btn-secondary" data-flag-draft="${escHtml(flag.id)}">Draft change order</button>
+                    <button type="button" class="btn-secondary" data-flag-dismiss="${escHtml(flag.id)}">Dismiss</button>
+                </div>
+            </div>` : '';
 
         return `
         <div class="log-card">
             <div class="log-meta">
                 <div class="project-log-author-row">
                     <span class="log-avatar">${initials}</span>
-                    <span class="project-log-author-name">${n.author_name || 'System'}</span>
+                    <span class="project-log-author-name">${escHtml(n.author_name || 'System')}</span>
                 </div>
                 <span>${dayjs(n.created_at).format('MMM D, h:mm A')}</span>
             </div>
-            <div class="project-log-content">${n.content}</div>
+            <div class="project-log-content">${escHtml(n.content)}</div>
+            ${flagHtml}
         </div>
     `}).join('');
+    list.querySelectorAll('[data-flag-draft]').forEach((button) => {
+        button.addEventListener('click', () => draftChangeOrderFromFlag(button.dataset.flagDraft, button));
+    });
+    list.querySelectorAll('[data-flag-dismiss]').forEach((button) => {
+        button.addEventListener('click', () => dismissScopeFlag(button.dataset.flagDismiss));
+    });
+}
+
+function renderScopeBaseline() {
+    const sourceEl = document.getElementById('scope-baseline-source');
+    const noteEl = document.getElementById('scope-baseline-note');
+    const scopeEl = document.getElementById('baseline-scope');
+    const exclusionsEl = document.getElementById('baseline-exclusions');
+    const deliverablesEl = document.getElementById('baseline-deliverables');
+    const lockedEl = document.getElementById('baseline-locked');
+    const saveBtn = document.getElementById('btn-save-baseline');
+    if (!scopeEl) return;
+    const row = state.scopeBaseline;
+    const canEdit = state.canEditBaseline === true;
+    if (sourceEl) sourceEl.textContent = row ? row.source : '';
+    if (noteEl) {
+        noteEl.textContent = row
+            ? (row.locked ? 'Locked. Uncheck Locked and save to edit.' : 'Captured from the proposal or the project description.')
+            : 'No baseline yet. Admin or ops can save one from the description.';
+    }
+    scopeEl.value = row?.scope_text || '';
+    exclusionsEl.value = row?.exclusions_text || '';
+    deliverablesEl.value = row?.deliverables_text || '';
+    lockedEl.checked = row?.locked === true;
+    const locked = row?.locked === true;
+    [scopeEl, exclusionsEl, deliverablesEl, lockedEl].forEach((el) => { el.disabled = !canEdit || (locked && el !== lockedEl); });
+    if (lockedEl) lockedEl.disabled = !canEdit;
+    if (saveBtn) saveBtn.hidden = !canEdit;
 }
 
 // --- 3. EVENT LISTENERS ---
@@ -1100,6 +1155,14 @@ function setupEventListeners() {
         document.getElementById('new-log-input').value = '';
         loadProjectDetails(state.currentProject.id);
     });
+    document.getElementById('btn-save-baseline')?.addEventListener('click', saveScopeBaseline);
+    document.getElementById('baseline-locked')?.addEventListener('change', (event) => {
+        const editable = state.canEditBaseline === true && !event.target.checked;
+        ['baseline-scope', 'baseline-exclusions', 'baseline-deliverables'].forEach((id) => {
+            const field = document.getElementById(id);
+            if (field) field.disabled = !editable;
+        });
+    });
 }
 
 // --- HELPERS ---
@@ -1111,11 +1174,56 @@ async function createSystemNote(content) {
         author = state.currentUser.email;
     }
 
-    await supabase.from('project_notes').insert({
+    const { data: note, error } = await supabase.from('project_notes').insert({
         project_id: state.currentProject.id,
         author_name: author,
         content: content
-    });
+    }).select('id, project_id').single();
+    if (error || !note?.id) return;
+    await invokeApi(supabase, 'scan-note-scope', { body: { project_id: note.project_id, note_id: note.id } });
+}
+
+async function saveScopeBaseline() {
+    if (!state.currentProject || !state.canEditBaseline) return;
+    const payload = {
+        project_id: state.currentProject.id,
+        source: state.scopeBaseline?.source || 'manual',
+        scope_text: document.getElementById('baseline-scope')?.value || '',
+        exclusions_text: document.getElementById('baseline-exclusions')?.value || '',
+        deliverables_text: document.getElementById('baseline-deliverables')?.value || '',
+        locked: document.getElementById('baseline-locked')?.checked === true,
+        captured_by: state.currentUser?.id || null,
+    };
+    const query = state.scopeBaseline?.id
+        ? supabase.from('project_scope_baselines').update(payload).eq('id', state.scopeBaseline.id)
+        : supabase.from('project_scope_baselines').insert(payload);
+    const { error } = await query;
+    if (error) { showToast(error.message, 'error'); return; }
+    showToast('Scope baseline saved.');
+    await loadProjectDetails(state.currentProject.id);
+}
+
+async function dismissScopeFlag(flagId) {
+    const { error } = await supabase.from('scope_flags').update({
+        status: 'dismissed',
+        reviewed_by: state.currentUser?.id || null,
+        reviewed_at: new Date().toISOString(),
+    }).eq('id', flagId);
+    if (error) { showToast(error.message, 'error'); return; }
+    await loadProjectDetails(state.currentProject.id);
+}
+
+async function draftChangeOrderFromFlag(flagId, button) {
+    if (!state.currentProject) return;
+    if (button) button.disabled = true;
+    const { data, error } = await supabase.rpc('draft_scope_change_order', { p_flag_id: flagId });
+    if (error) {
+        if (button) button.disabled = false;
+        showToast(error.message, 'error');
+        return;
+    }
+    showToast(data ? 'Draft change order ready.' : 'Draft change order created.');
+    await loadProjectDetails(state.currentProject.id);
 }
 
 function addBusinessDays(date, daysToAdd) {
@@ -1474,6 +1582,19 @@ async function saveProjectDetail() {
         })));
         if (logError) showToast('Date saved, but the change log failed: ' + logError.message, 'error');
     }
+    if (!state.scopeBaseline && String(newScope || '').trim()) {
+        const baseline = buildScopeBaseline({
+            projectId: project.id,
+            description: newScope,
+            userId: state.currentUser?.id || null,
+        });
+        if (baseline) {
+            const { error: baselineError } = await supabase.from('project_scope_baselines').insert(baseline);
+            if (baselineError && !/schema cache|does not exist|project_scope_baselines/i.test(baselineError.message || '')) {
+                showToast('Project saved. The scope baseline was not saved: ' + baselineError.message, 'error');
+            }
+        }
+    }
     if (newScope !== (project.description || '')) await createSystemNote(`Updated Scope: ${newScope}`);
     if (dateChanges.some(change => change.field === 'end_date')) {
         const due = dateChanges.find(change => change.field === 'end_date');
@@ -1596,6 +1717,10 @@ async function openNewProjectModal() {
             <label>Start date</label>
             <input type="date" id="new-project-start" class="form-control" value="${today}">
         </div>
+        <div class="form-group">
+            <label>Description</label>
+            <textarea id="new-project-description" class="form-control" rows="3" placeholder="Scope of the work"></textarea>
+        </div>
     `, async () => {
         const confirmBtn = document.getElementById('modal-confirm-btn');
         const release = () => {
@@ -1611,6 +1736,7 @@ async function openNewProjectModal() {
         const templateId = document.getElementById('new-project-template')?.value || 'blank';
         const startValue = document.getElementById('new-project-start')?.value || today;
         const value = parseFloat(document.getElementById('new-project-value')?.value) || 0;
+        const description = document.getElementById('new-project-description')?.value?.trim() || '';
         const tasks = templateId && templateId !== 'blank'
             ? (templateTasks || []).filter(task => String(task.template_id) === String(templateId)).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
             : [];
@@ -1630,6 +1756,7 @@ async function openNewProjectModal() {
             start_date: startValue,
             end_date: endDate,
             project_value: value,
+            description: description || null,
             status: 'Pre-Production',
             client_summary: null,
             client_summary_updated_at: null
@@ -1641,6 +1768,17 @@ async function openNewProjectModal() {
         const projectId = projectRows?.[0]?.id;
         if (!projectId) { release(); showToast('Project creation failed: missing inserted id.', 'error'); return false; }
         try { sessionStorage.setItem('tw-show-project', String(projectId)); } catch (_) {}
+        const baseline = buildScopeBaseline({
+            projectId,
+            description,
+            userId: state.currentUser?.id || null,
+        });
+        if (baseline) {
+            const { error: baselineError } = await supabase.from('project_scope_baselines').insert(baseline);
+            if (baselineError && !/schema cache|does not exist|project_scope_baselines/i.test(baselineError.message || '')) {
+                showToast('Project created. The scope baseline was not saved: ' + baselineError.message, 'error');
+            }
+        }
 
         let prevTaskId = null;
         for (const task of scheduled) {

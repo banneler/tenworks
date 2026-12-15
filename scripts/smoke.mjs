@@ -10,7 +10,7 @@ const PAGES = ['index','command-center','projects','proposals','schedule','shop'
   'ai-admin','mobile','status','reset-password','sales'];
 const AI = ['custom-user-social-post','extract-contact-info','generate-custom-suggestion','generate-prospect-email',
   'generate-sequence-steps','generate-social-post','get-account-briefing','get-activity-insight',
-  'get-daily-briefing','get-shop-briefing','get-gemini-suggestion','global-search','refine-social-post'];
+  'get-daily-briefing','get-shop-briefing','get-gemini-suggestion','global-search','refine-social-post','scan-note-scope'];
 let fail = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) fail++; };
 const post = (path, body, token) => fetch(BASE + path, { method: 'POST',

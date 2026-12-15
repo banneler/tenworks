@@ -18,6 +18,7 @@ import getShopBriefing from './_lib/handlers/get-shop-briefing.mjs';
 import getGeminiSuggestion from './_lib/handlers/get-gemini-suggestion.mjs';
 import globalSearch from './_lib/handlers/global-search.mjs';
 import refineSocialPost from './_lib/handlers/refine-social-post.mjs';
+import scanNoteScope from './_lib/handlers/scan-note-scope.mjs';
 
 export const config = { maxDuration: 60 };
 
@@ -35,6 +36,7 @@ const ACTIONS = {
   'get-gemini-suggestion': getGeminiSuggestion,
   'global-search': globalSearch,
   'refine-social-post': refineSocialPost,
+  'scan-note-scope': scanNoteScope,
 };
 
 export function OPTIONS() { return new Response('ok', { headers: CORS }); }

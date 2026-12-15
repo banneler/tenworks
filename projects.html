@@ -276,6 +276,21 @@
                                     <label>Scope / Description</label>
                                     <textarea id="detail-scope" rows="6" style="width:100%; padding:15px; background:var(--bg-dark); border:1px solid var(--border-color); color:var(--text-bright); border-radius:6px; line-height:1.5;"></textarea>
                                 </div>
+                                <div id="scope-baseline-panel" style="background:var(--bg-dark); border:1px solid var(--border-color); border-radius:6px; padding:12px 15px; margin-bottom:20px;">
+                                    <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
+                                        <h4 style="margin:0;">Scope baseline</h4>
+                                        <span id="scope-baseline-source" style="color:var(--text-dim); font-size:0.8rem;"></span>
+                                    </div>
+                                    <p id="scope-baseline-note" style="color:var(--text-dim); font-size:0.85rem; margin:8px 0;"></p>
+                                    <label style="font-size:0.75rem; color:var(--text-dim);">Scope</label>
+                                    <textarea id="baseline-scope" rows="4" style="width:100%; margin-bottom:8px; padding:10px; background:var(--bg-medium); border:1px solid var(--border-color); color:var(--text-bright); border-radius:6px;"></textarea>
+                                    <label style="font-size:0.75rem; color:var(--text-dim);">Exclusions</label>
+                                    <textarea id="baseline-exclusions" rows="3" style="width:100%; margin-bottom:8px; padding:10px; background:var(--bg-medium); border:1px solid var(--border-color); color:var(--text-bright); border-radius:6px;"></textarea>
+                                    <label style="font-size:0.75rem; color:var(--text-dim);">Deliverables</label>
+                                    <textarea id="baseline-deliverables" rows="3" style="width:100%; margin-bottom:8px; padding:10px; background:var(--bg-medium); border:1px solid var(--border-color); color:var(--text-bright); border-radius:6px;"></textarea>
+                                    <label style="display:flex; gap:8px; align-items:center; margin-bottom:10px;"><input type="checkbox" id="baseline-locked"> Locked</label>
+                                    <button type="button" id="btn-save-baseline" class="btn-secondary" hidden>Save baseline</button>
+                                </div>
                                 <div class="project-people-grid">
                                     <div>
                                         <h4 style="border-bottom:1px solid var(--border-color); padding-bottom:8px; margin-bottom:15px;">Project Team</h4>
