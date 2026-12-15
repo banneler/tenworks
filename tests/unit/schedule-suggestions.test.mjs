@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { placementBlock, suggestCrew } from '../../js/schedule-suggestions.js';
+import { coverageBlock, placementBlock, renderSuggestionCard, suggestCrew } from '../../js/schedule-suggestions.js';
 
 const welding = { id: 2, name: 'welding' };
 const ada = { id: 1, name: 'Ada', active: true, hours_per_week: 40 };
@@ -220,6 +220,60 @@ test('scoring', async (t) => {
         }));
         assert.equal(rows[0].talent_id, 2);
     });
+});
+
+test('one run shares the day across tasks', () => {
+    const ann = { id: 1, name: 'Ann', active: true, hours_per_week: 40 };
+    const bob = { id: 2, name: 'Bob', active: true, hours_per_week: 40 };
+    const rows = suggestCrew({
+        tasks: [
+            { id: 1, name: 'Cut', trade_id: 2, estimated_hours: 8 },
+            { id: 2, name: 'Weld', trade_id: 2, estimated_hours: 8 },
+        ],
+        people: [ann, bob],
+        skills: [
+            { talent_id: 1, trade_id: 2, proficiency: 4, is_primary: true },
+            { talent_id: 2, trade_id: 2, proficiency: 3, is_primary: false },
+        ],
+        trades: [welding],
+        rangeStart: '2026-12-16',
+        rangeEnd: '2026-12-16',
+        today: '2026-12-16',
+    });
+    const plans = rows.filter((row) => row.kind === 'plan' && row.suggested_date === '2026-12-16');
+    const annHours = plans.filter((row) => row.talent_id === 1).reduce((sum, row) => sum + row.hours, 0);
+    const bobPlan = plans.find((row) => row.task_id === 2);
+    assert.equal(annHours, 8);
+    assert.equal(plans.filter((row) => row.talent_id === 1).length, 1);
+    assert.equal(bobPlan.talent_id, 2);
+    assert.equal(bobPlan.hours, 8);
+    assert.equal(rows.find((row) => row.task_id === 1 && row.talent_id === 2).kind, 'alternative');
+});
+
+test('alternatives are a swap, and a covered task is refused', () => {
+    const plan = renderSuggestionCard({
+        id: 'p1', kind: 'plan', rank: 1, slot_key: '10|2026-12-16', reason: 'free Wed', hours: 8,
+    }, { title: 'Lobby · Cut', personName: 'Ann', dateLabel: 'Wed Dec 16', hoursLabel: '8', swapOptions: '<option value="2">Bob</option>' });
+    const alternative = renderSuggestionCard({
+        id: 'a1', kind: 'alternative', rank: 2, slot_key: '10|2026-12-16', reason: 'welding skill, free Wed', hours: 8,
+    }, { title: 'Lobby · Cut', personName: 'Bob', dateLabel: 'Wed Dec 16', hoursLabel: '8' });
+    assert.match(plan, /talent-suggest-plan/);
+    assert.match(plan, />Suggestion</);
+    assert.match(plan, /data-suggest-action="accepted"/);
+    assert.match(alternative, /talent-suggest-alt/);
+    assert.match(alternative, />Alternative</);
+    assert.match(alternative, /data-suggest-action="swapped"/);
+    assert.doesNotMatch(alternative, /data-suggest-action="accepted"/);
+    assert.equal(coverageBlock({ remaining_hours: 0 }, 8), 'That task is already covered');
+    assert.equal(coverageBlock({ remaining_hours: 4 }, 8), 'That task is already covered');
+    assert.equal(coverageBlock({ remaining_hours: 8 }, 8), '');
+    const talent = fs.readFileSync('js/talent.js', 'utf8');
+    const page = fs.readFileSync('talent.html', 'utf8');
+    const decide = talent.slice(talent.indexOf('async function decideSuggestion'));
+    assert.ok(decide.indexOf('await loadTalentData()') < decide.indexOf('coverageBlock('));
+    assert.ok(decide.indexOf('coverageBlock(') < decide.indexOf('writeTaskAssignment('));
+    assert.match(page, /\.talent-suggest-plan/);
+    assert.match(page, /\.talent-suggest-alt/);
 });
 
 test('schedule suggestion migration', () => {

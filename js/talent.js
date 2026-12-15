@@ -12,7 +12,7 @@ import {
 } from './shared_constants.js';
 import { mountTimeRequests } from './time-requests-ui.js';
 import { talentLoginStatus } from './time-extension.js';
-import { placementBlock, suggestCrew } from './schedule-suggestions.js';
+import { coverageBlock, placementBlock, renderSuggestionCard, suggestCrew } from './schedule-suggestions.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -1096,12 +1096,24 @@ document.addEventListener("DOMContentLoaded", async () => {
             results.innerHTML = `<div class="talent-modal-empty">${escapeHtml(error?.message || 'Could not save suggestions.')}</div>`;
             return;
         }
-        const saved = new Map(data.map(row => [String(row.id), row]));
+        const savedRows = data.map(row => {
+            const source = rows.find(item => String(item.task_id) === String(row.task_id) && item.rank === row.rank);
+            return {
+                ...row,
+                kind: source?.kind || 'plan',
+                slot_key: source?.slot_key || `${row.task_id}|${row.suggested_date}`,
+            };
+        });
+        const planBySlot = new Map(savedRows.filter(row => row.kind === 'plan').map(row => [row.slot_key, row.id]));
+        savedRows.forEach(row => {
+            if (row.kind === 'alternative') row.plan_id = planBySlot.get(row.slot_key) || null;
+        });
+        const saved = new Map(savedRows.map(row => [String(row.id), row]));
         results._catalog = catalog;
         results._rangeStart = rangeStart;
         results._rangeEnd = rangeEnd;
         results._saved = saved;
-        const ordered = [...data].sort((a, b) => String(a.task_id).localeCompare(String(b.task_id)) || a.rank - b.rank);
+        const ordered = [...savedRows].sort((a, b) => String(a.task_id).localeCompare(String(b.task_id)) || a.rank - b.rank);
         results.innerHTML = ordered.map(row => suggestionCard(row)).join('');
         results.querySelectorAll('[data-suggest-action]').forEach(control => {
             control.addEventListener('click', () => decideSuggestion(control));
@@ -1115,18 +1127,25 @@ document.addEventListener("DOMContentLoaded", async () => {
         const others = state.talent.filter(item => String(item.id) !== String(row.talent_id) && !isZzTestCrew(item));
         const options = others.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('');
         const title = `${task?.projects?.name || task?.project_name || 'Task'} · ${task?.name || 'Task'}`;
-        return `
-            <article class="talent-suggest-card" data-suggestion-id="${escapeHtml(row.id)}">
-                <div class="talent-suggest-title">${escapeHtml(title)}</div>
-                <div>#${escapeHtml(row.rank)} ${escapeHtml(person?.name || 'Person')} · ${escapeHtml(dayjs(row.suggested_date).format('ddd MMM D'))} · ${escapeHtml(formatHours(row.hours))}h</div>
-                <div class="talent-suggest-reason">${escapeHtml(row.reason)}</div>
-                <div class="talent-suggest-actions">
-                    <button type="button" class="btn-primary" data-suggest-action="accepted">Accept</button>
-                    <select class="form-control talent-suggest-swap" data-suggestion-id="${escapeHtml(row.id)}">${options}</select>
-                    <button type="button" class="btn-secondary" data-suggest-action="swapped">Swap</button>
-                    <button type="button" class="btn-secondary" data-suggest-action="rejected">Reject</button>
-                </div>
-            </article>`;
+        return renderSuggestionCard(row, {
+            title,
+            personName: person?.name || 'Person',
+            dateLabel: dayjs(row.suggested_date).format('ddd MMM D'),
+            hoursLabel: formatHours(row.hours),
+            swapOptions: options,
+        });
+    }
+
+    function slotCards(slot) {
+        const results = document.getElementById('suggest-results');
+        if (!results || !slot) return [];
+        return [...results.querySelectorAll('[data-slot]')].filter(card => card.dataset.slot === slot);
+    }
+
+    function setSlotEnabled(slot, enabled) {
+        slotCards(slot).forEach(card => {
+            card.querySelectorAll('button, select').forEach(control => { control.disabled = !enabled; });
+        });
     }
 
     async function decideSuggestion(control) {
@@ -1136,21 +1155,41 @@ document.addEventListener("DOMContentLoaded", async () => {
         const action = control.dataset.suggestAction;
         const suggestion = results?._saved?.get(String(id));
         if (!suggestion || !action || control.disabled) return;
+        if (suggestion.kind === 'alternative' && action === 'accepted') return;
+        const outcomeId = suggestion.kind === 'alternative' && action === 'swapped'
+            ? suggestion.plan_id
+            : id;
         if (action === 'rejected') {
-            await recordSuggestionOutcome(card, id, { outcome: 'rejected' });
+            const logged = await recordSuggestionOutcome(card, id, { outcome: 'rejected' });
+            if (logged && suggestion.kind !== 'alternative') setSlotEnabled(suggestion.slot_key, false);
             return;
         }
+        if (!outcomeId) {
+            showToast('That suggestion is no longer on the list.', 'error');
+            return;
+        }
+        setSlotEnabled(suggestion.slot_key, false);
+        await loadTalentData();
         const input = suggestionWorld(results._rangeStart, results._rangeEnd, results._catalog);
-        const swapId = action === 'swapped' ? card.querySelector('.talent-suggest-swap')?.value : suggestion.talent_id;
+        const swapId = suggestion.kind === 'alternative'
+            ? suggestion.talent_id
+            : (action === 'swapped' ? card.querySelector('.talent-suggest-swap')?.value : suggestion.talent_id);
         const person = state.talent.find(item => String(item.id) === String(swapId));
-        const task = state.activeTasks.find(item => String(item.id) === String(suggestion.task_id))
-            || input.tasks.find(item => String(item.id) === String(suggestion.task_id));
+        const task = state.activeTasks.find(item => String(item.id) === String(suggestion.task_id));
         if (!person || !task) {
+            setSlotEnabled(suggestion.slot_key, true);
             showToast('That person or task is no longer available.', 'error');
             return;
         }
-        if (action === 'swapped' && String(person.id) === String(suggestion.talent_id)) {
+        if (action === 'swapped' && String(person.id) === String(results._saved.get(String(outcomeId))?.talent_id)) {
+            setSlotEnabled(suggestion.slot_key, true);
             showToast('Pick a different person to swap.', 'error');
+            return;
+        }
+        const covered = coverageBlock(task, suggestion.hours);
+        if (covered) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast(covered, 'error');
             return;
         }
         const block = placementBlock(input, {
@@ -1160,10 +1199,10 @@ document.addEventListener("DOMContentLoaded", async () => {
             hours: Number(suggestion.hours),
         });
         if (block) {
+            setSlotEnabled(suggestion.slot_key, true);
             showToast(block, 'error');
             return;
         }
-        control.disabled = true;
         const writeError = await writeTaskAssignment({
             task,
             person,
@@ -1171,7 +1210,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             hours: Number(suggestion.hours),
         });
         if (writeError) {
-            control.disabled = false;
+            setSlotEnabled(suggestion.slot_key, true);
             showToast(writeError.message || 'Could not schedule that day.', 'error');
             return;
         }
@@ -1179,11 +1218,14 @@ document.addEventListener("DOMContentLoaded", async () => {
             outcome: 'swapped',
             outcome_talent_id: person.id,
         } : { outcome: 'accepted' };
-        const logged = await recordSuggestionOutcome(card, id, outcome);
-        if (logged) {
-            showToast(action === 'swapped' ? `Swapped to ${person.name}.` : `Assigned ${person.name}.`);
-            await loadTalentData();
+        const logged = await recordSuggestionOutcome(card, outcomeId, outcome);
+        if (!logged) {
+            setSlotEnabled(suggestion.slot_key, true);
+            return;
         }
+        setSlotEnabled(suggestion.slot_key, false);
+        showToast(action === 'swapped' ? `Swapped to ${person.name}.` : `Assigned ${person.name}.`);
+        await loadTalentData();
     }
 
     async function recordSuggestionOutcome(card, id, patch) {

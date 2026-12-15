@@ -1,6 +1,6 @@
 # Crew suggestions
 
-The Talent page can suggest who should take unassigned work. It does not schedule anyone by itself. Drew, an admin, or ops accepts, swaps, or rejects each row. Accept and swap call the same assignment write as dropping a task on the matrix.
+The Talent page can suggest who should take unassigned work. It does not schedule anyone by itself. Drew, an admin, or ops accepts, swaps, or rejects the suggestion. An alternative is labeled as such and can only replace that suggestion through Swap. Accept and swap call the same assignment write as dropping a task on the matrix, and they stop if the task's remaining hours are already covered.
 
 There is no new page and no new nav item. There is no model call, no extension, and no scheduled job.
 
@@ -8,7 +8,7 @@ There is no new page and no new nav item. There is no model call, no extension, 
 
 The button is on Talent, for admin and ops. Pick a date range. The list is the unassigned tasks already in the staging lane, including a project filter if one is on.
 
-A person is skipped when they are inactive, a ZZ test name, on PTO, or Unavailable that day. The hours offered are whatever is left of `hours_per_week / 5` after that day's bookings. A task with a predecessor is not offered before that predecessor's end date. If the predecessor has no end date, the task is skipped. When anyone has a skill for the task's trade, only those people are offered.
+A person is skipped when they are inactive, a ZZ test name, on PTO, or Unavailable that day. The hours offered are whatever is left of `hours_per_week / 5` after that day's bookings and after hours already planned for earlier tasks in the same run. A task with a predecessor is not offered before that predecessor's end date. If the predecessor has no end date, the task is skipped. When anyone has a skill for the task's trade, only those people are offered.
 
 Ranking uses trade and task history, the same project, the same client, time already spent on that task, proficiency and primary skill, and who is less booked. History counts only real assignment rows. Names that start with `ZZ ` are left out of the count and never suggested. With little history, skill, open capacity, and the trade seed carry the rank. The seed table starts empty. An admin can edit it from Trade seeds on the same page. Ops cannot. Drew fills it later.
 

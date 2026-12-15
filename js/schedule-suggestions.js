@@ -334,12 +334,51 @@ function better(candidate, best) {
     return String(candidate.person.id) < String(best.person.id);
 }
 
+export function coverageBlock(task, hours) {
+    const remaining = Number(task?.remaining_hours);
+    if (!Number.isFinite(remaining) || remaining <= 0.05) return 'That task is already covered';
+    if (Number(hours) > remaining + 1e-9) return 'That task is already covered';
+    return '';
+}
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+export function renderSuggestionCard(row, labels = {}) {
+    const kind = row.kind === 'alternative' ? 'alternative' : 'plan';
+    const accept = kind === 'plan'
+        ? '<button type="button" class="btn-primary" data-suggest-action="accepted">Accept</button>'
+        : '';
+    const swap = kind === 'plan'
+        ? `<select class="form-control talent-suggest-swap">${labels.swapOptions || ''}</select><button type="button" class="btn-secondary" data-suggest-action="swapped">Swap</button>`
+        : '<button type="button" class="btn-secondary" data-suggest-action="swapped">Swap</button>';
+    return `
+        <article class="talent-suggest-card talent-suggest-${kind}" data-suggestion-id="${escapeHtml(row.id)}" data-suggestion-kind="${kind}" data-slot="${escapeHtml(row.slot_key || '')}">
+            <div class="talent-suggest-badge">${kind === 'alternative' ? 'Alternative' : 'Suggestion'}</div>
+            <div class="talent-suggest-title">${escapeHtml(labels.title || '')}</div>
+            <div>#${escapeHtml(row.rank)} ${escapeHtml(labels.personName || 'Person')} · ${escapeHtml(labels.dateLabel || row.suggested_date)} · ${escapeHtml(labels.hoursLabel || row.hours)}h</div>
+            <div class="talent-suggest-reason">${escapeHtml(row.reason || '')}</div>
+            <div class="talent-suggest-actions">
+                ${accept}
+                ${swap}
+                <button type="button" class="btn-secondary" data-suggest-action="rejected">Reject</button>
+            </div>
+        </article>`;
+}
+
 export function suggestCrew(input = {}) {
     const ctx = build(input);
     const maxPerTask = Number(input.maxPerTask) > 0 ? Number(input.maxPerTask) : 5;
     const dates = eachDate(ctx.rangeStart, ctx.rangeEnd).filter((date) => !isWeekend(date));
     const people = ctx.people.filter((person) => person.active !== false && !isZzName(person.name));
     const rows = [];
+    const committed = [];
     for (const task of input.tasks || []) {
         if (isZzName(task.name) || isZzName(task.project_name)) continue;
         const remaining = remainingHours(task, ctx);
@@ -356,7 +395,7 @@ export function suggestCrew(input = {}) {
                 for (const person of people) {
                     const slot = keyOf(person.id, date);
                     if (used.has(slot)) continue;
-                    const open = roundHours(dailyCapacity(person) - bookedOn(ctx, person.id, date, plan));
+                    const open = roundHours(dailyCapacity(person) - bookedOn(ctx, person.id, date, committed));
                     const hours = roundHours(Math.min(left, open));
                     if (hours <= 0) continue;
                     const block = placementBlock({ ...ctx, catalogById: ctx.catalogById }, {
@@ -364,25 +403,28 @@ export function suggestCrew(input = {}) {
                         talentId: person.id,
                         date,
                         hours,
-                        extra: plan,
+                        extra: committed,
                     });
                     if (block) continue;
-                    const scored = scorePlacement(ctx, task, person, date, plan);
+                    const scored = scorePlacement(ctx, task, person, date, committed);
                     const candidate = { person, date, hours, ...scored, personId: person.id };
                     if (better(candidate, best)) best = candidate;
                 }
             }
             if (!best) break;
-            plan.push({
-                task_id: best.person && task.id,
+            const placed = {
+                task_id: task.id,
                 talent_id: best.person.id,
                 suggested_date: best.date,
                 hours: best.hours,
                 score: best.score,
                 reason: reasonFor(ctx, task, { ...best, personId: best.person.id }, best.date),
                 assigned_date: best.date,
-            });
-            plan[plan.length - 1].task_id = task.id;
+                kind: 'plan',
+                slot_key: `${task.id}|${best.date}`,
+            };
+            plan.push(placed);
+            committed.push(placed);
             used.add(keyOf(best.person.id, best.date));
             left = roundHours(left - best.hours);
         }
@@ -392,7 +434,7 @@ export function suggestCrew(input = {}) {
             const ranked = [];
             for (const person of people) {
                 if (String(person.id) === String(first.talent_id)) continue;
-                const open = roundHours(dailyCapacity(person) - bookedOn(ctx, person.id, first.suggested_date, []));
+                const open = roundHours(dailyCapacity(person) - bookedOn(ctx, person.id, first.suggested_date, committed));
                 const hours = roundHours(Math.min(first.hours, open, remaining));
                 if (hours <= 0) continue;
                 const block = placementBlock(ctx, {
@@ -400,9 +442,10 @@ export function suggestCrew(input = {}) {
                     talentId: person.id,
                     date: first.suggested_date,
                     hours,
+                    extra: committed,
                 });
                 if (block) continue;
-                const scored = scorePlacement(ctx, task, person, first.suggested_date, []);
+                const scored = scorePlacement(ctx, task, person, first.suggested_date, committed);
                 ranked.push({ person, hours, scored });
             }
             ranked.sort((a, b) => (better(
@@ -417,6 +460,8 @@ export function suggestCrew(input = {}) {
                     hours: item.hours,
                     score: item.scored.score,
                     reason: reasonFor(ctx, task, { ...item.scored, personId: item.person.id }, first.suggested_date),
+                    kind: 'alternative',
+                    slot_key: first.slot_key,
                 });
             });
         }
