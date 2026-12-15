@@ -9,7 +9,8 @@ import {
     setupGlobalSearch,
     runWhenNavReady,
     hideGlobalLoader,
-    showToast
+    showToast,
+    invokeApi
 } from './shared_constants.js';
 import { projectNeedsClientSummary } from './client-summary.js';
 import { mountTimeRequests } from './time-requests-ui.js';
@@ -63,6 +64,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
         
         renderDashboard();
+        void loadShopBriefing();
         void mountTimeRequests({
             supabase,
             element: document.getElementById('time-requests-panel'),
@@ -71,6 +73,67 @@ document.addEventListener("DOMContentLoaded", async () => {
             accessToken: state.accessToken,
             userId: state.currentUser?.id,
         });
+    }
+
+    async function loadShopBriefing() {
+        const summaryEl = document.getElementById('shop-briefing-summary');
+        const listEl = document.getElementById('shop-briefing-list');
+        const refresh = document.getElementById('shop-briefing-refresh');
+        if (!summaryEl || !listEl) return;
+        const { data: ops } = await supabase.rpc('is_ops');
+        if (refresh) refresh.hidden = ops !== true;
+        const { data, error } = await supabase
+            .from('shop_insights')
+            .select('id, project_id, kind, severity, title, detail, status, generated_at')
+            .eq('status', 'open')
+            .order('generated_at', { ascending: false })
+            .limit(80);
+        if (error) {
+            const missing = /does not exist|schema cache|shop_insights/i.test(error.message || '');
+            summaryEl.textContent = missing
+                ? 'The shop briefing will show here after the database update is applied.'
+                : 'The shop briefing could not be loaded.';
+            listEl.innerHTML = '';
+            return;
+        }
+        const rows = data || [];
+        const summary = rows.find((row) => row.kind === 'summary');
+        const issues = rows.filter((row) => row.kind !== 'summary');
+        summaryEl.textContent = summary?.detail || (issues.length ? 'Open issues are listed below.' : 'No open shop issues.');
+        listEl.innerHTML = issues.map((row) => shopInsightRow(row)).join('');
+        listEl.querySelectorAll('[data-insight-status]').forEach((button) => {
+            button.addEventListener('click', async () => {
+                const { error: updateError } = await supabase
+                    .from('shop_insights')
+                    .update({ status: button.dataset.insightStatus })
+                    .eq('id', button.dataset.id);
+                if (updateError) {
+                    showToast(updateError.message, 'error');
+                    return;
+                }
+                await loadShopBriefing();
+            });
+        });
+    }
+
+    function shopInsightRow(row) {
+        const project = state.projects.find((item) => String(item.id) === String(row.project_id));
+        const link = project
+            ? `<a href="projects.html?id=${encodeURIComponent(project.id)}">${escHtml(project.name)}</a>`
+            : '';
+        return `
+            <div style="padding: 10px 0; border-top: 1px solid var(--border-color);">
+                <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
+                    <strong>${escHtml(row.title)}</strong>
+                    <span style="font-size:0.75rem; letter-spacing:0.04em; text-transform:uppercase; color:${row.severity === 'high' ? 'var(--danger-red)' : row.severity === 'med' ? 'var(--warning-yellow)' : 'var(--text-dim)'};">${escHtml(row.severity)}</span>
+                </div>
+                <div style="color:var(--text-medium); margin-top:4px;">${escHtml(row.detail || '')}</div>
+                <div style="display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;">
+                    ${link}
+                    <button type="button" class="btn-secondary" data-insight-status="ack" data-id="${escHtml(row.id)}">Ack</button>
+                    <button type="button" class="btn-secondary" data-insight-status="dismissed" data-id="${escHtml(row.id)}">Dismiss</button>
+                </div>
+            </div>`;
     }
 
     function renderDashboard() {
@@ -287,6 +350,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
 
         await loadAllData();
+        const briefingRefresh = document.getElementById('shop-briefing-refresh');
+        if (briefingRefresh) {
+            briefingRefresh.addEventListener('click', async () => {
+                briefingRefresh.disabled = true;
+                briefingRefresh.textContent = 'Refreshing…';
+                const { error } = await invokeApi(supabase, 'get-shop-briefing');
+                briefingRefresh.disabled = false;
+                briefingRefresh.textContent = 'Refresh now';
+                if (error) {
+                    showToast(error.message, 'error');
+                    return;
+                }
+                await loadShopBriefing();
+            });
+        }
     }
 
     init();

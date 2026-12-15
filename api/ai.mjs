@@ -14,6 +14,7 @@ import generateSocialPost from './_lib/handlers/generate-social-post.mjs';
 import getAccountBriefing from './_lib/handlers/get-account-briefing.mjs';
 import getActivityInsight from './_lib/handlers/get-activity-insight.mjs';
 import getDailyBriefing from './_lib/handlers/get-daily-briefing.mjs';
+import getShopBriefing from './_lib/handlers/get-shop-briefing.mjs';
 import getGeminiSuggestion from './_lib/handlers/get-gemini-suggestion.mjs';
 import globalSearch from './_lib/handlers/global-search.mjs';
 import refineSocialPost from './_lib/handlers/refine-social-post.mjs';
@@ -30,6 +31,7 @@ const ACTIONS = {
   'get-account-briefing': getAccountBriefing,
   'get-activity-insight': getActivityInsight,
   'get-daily-briefing': getDailyBriefing,
+  'get-shop-briefing': getShopBriefing,
   'get-gemini-suggestion': getGeminiSuggestion,
   'global-search': globalSearch,
   'refine-social-post': refineSocialPost,
