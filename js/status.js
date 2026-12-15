@@ -7,13 +7,6 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, hideGlobalLoader } from './shared_cons
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-/** Boilerplate TenWorks PM when no project-specific PM contact is set */
-const DEFAULT_PM = {
-    name: 'TenWorks Project Management',
-    email: 'projects@tenworks.com',
-    phone: '(555) 123-4567'
-};
-
 /** Optional: TenWorks website URL for footer link (leave empty for plain text) */
 const TENWORKS_URL = '';
 
@@ -26,28 +19,64 @@ function getStatusClass(status) {
     return 'status-pre';
 }
 
+/** Date-only strings are calendar dates, not UTC instants. */
+function parsePortalDate(value) {
+    if (value == null || value === '') return null;
+    if (typeof value === 'string') {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+        if (match) {
+            const year = Number(match[1]);
+            const month = Number(match[2]);
+            const day = Number(match[3]);
+            const date = new Date(year, month - 1, day);
+            if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+            return date;
+        }
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function formatDate(d) {
-    if (!d) return '—';
-    const date = new Date(d);
+    const date = parsePortalDate(d);
+    if (!date) return '—';
     return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-/** Build the Questions card HTML (contact only; as-of and brand are rendered outside card). Used once in portal so it persists. */
+function pmContact(row) {
+    const name = String(row?.contact_name || '').trim();
+    const email = String(row?.contact_email || '').trim();
+    const phone = String(row?.contact_phone || '').trim();
+    if (!name && !email && !phone) return null;
+    return { name, email, phone };
+}
+
+function isCompletedStatus(status) {
+    return String(status || '').toLowerCase().includes('complete');
+}
+
+/** Build the Questions card HTML. Empty when the project has no PM contact. */
 function buildQuestionsCardHtml(rowOrNull) {
-    const pmName = rowOrNull?.contact_name || DEFAULT_PM.name;
-    const pmEmail = rowOrNull?.contact_email || DEFAULT_PM.email;
-    const pmPhone = rowOrNull?.contact_phone || DEFAULT_PM.phone;
+    const pm = pmContact(rowOrNull);
+    if (!pm) return '';
     return `
       <div class="questions-card-content">
         <div class="contact">
           <div class="contact-heading">Questions?</div>
           <div class="contact-sub">Contact your TenWorks project manager</div>
-          <div class="contact-name">${escapeHtml(pmName)}</div>
-          ${pmEmail ? `<div class="contact-item"><a href="mailto:${escapeAttr(pmEmail)}">${escapeHtml(pmEmail)}</a></div>` : ''}
-          ${pmPhone ? `<div class="contact-item">${escapeHtml(pmPhone)}</div>` : ''}
+          ${pm.name ? `<div class="contact-name">${escapeHtml(pm.name)}</div>` : ''}
+          ${pm.email ? `<div class="contact-item"><a href="mailto:${escapeAttr(pm.email)}">${escapeHtml(pm.email)}</a></div>` : ''}
+          ${pm.phone ? `<div class="contact-item">${escapeHtml(pm.phone)}</div>` : ''}
         </div>
       </div>
     `;
+}
+
+function setQuestionsCard(cardEl, row) {
+    if (!cardEl) return;
+    const html = buildQuestionsCardHtml(row);
+    cardEl.innerHTML = html;
+    cardEl.classList.toggle('is-empty', !html);
 }
 
 /** Build the full status card HTML for a single project row (shared by single + portal). opts.skipFooter = true for portal (no Questions in card). */
@@ -61,20 +90,16 @@ function buildCardHtml(row, opts = {}) {
         : '';
 
     let milestoneHtml = '';
-    if (row.next_milestone_name || row.next_milestone_date) {
+    if (!isCompletedStatus(row.project_status) && (row.next_milestone_name || row.next_milestone_date)) {
         const title = row.next_milestone_name ? `Next: ${escapeHtml(row.next_milestone_name)}` : 'Next milestone';
         const dateStr = formatDate(row.next_milestone_date);
         milestoneHtml = `<div class="milestone"><div class="label">${title}</div><div class="value">${dateStr}</div></div>`;
     }
 
-    const hasPaymentUrl = row.payment_url && row.payment_url.trim();
-    const payHtml = `
-      <div class="payment-section">
-        <div class="label">Payment</div>
-        ${hasPaymentUrl
-            ? `<a href="${escapeAttr(row.payment_url.trim())}" target="_blank" rel="noopener noreferrer" class="btn-pay"><i class="fas fa-credit-card"></i> Pay outstanding balance</a>`
-            : '<p class="payment-none">No payment link set for this project.</p>'}
-      </div>`;
+    const paymentUrl = row.payment_url && String(row.payment_url).trim();
+    const payHtml = paymentUrl
+        ? `<div class="payment-section"><div class="label">Payment</div><a href="${escapeAttr(paymentUrl)}" target="_blank" rel="noopener noreferrer" class="btn-pay"><i class="fas fa-credit-card"></i> Pay outstanding balance</a></div>`
+        : '';
 
     const leftColumn = `
         <div class="row">
@@ -106,9 +131,9 @@ function buildCardHtml(row, opts = {}) {
                 <h1>${escapeHtml(row.project_name)}</h1>
                 <p class="subtitle">Project status</p>
             </div>
-            <div class="card-grid">
+            <div class="card-grid${summaryHtml ? '' : ' no-summary'}">
                 <div class="card-left">${leftColumn}</div>
-                <div class="card-right">${summaryHtml || '<div class="summary-block summary-empty"><div class="label">Project summary</div><p style="margin:0; color:var(--dim); font-size:0.85rem;">No summary yet.</p></div>'}</div>
+                ${summaryHtml ? `<div class="card-right">${summaryHtml}</div>` : ''}
             </div>
             ${footerBlock}
         </div>
@@ -120,7 +145,7 @@ function renderPortalShell(contentEl, projects, selectedId, initialRow) {
         <div class="portal-sidebar">
             <div class="nav-label">Projects</div>
             ${projects.map(p => `
-                <button type="button" class="nav-item ${p.project_id === selectedId ? 'active' : ''}" data-project-id="${p.project_id}">
+                <button type="button" class="nav-item ${Number(p.project_id) === Number(selectedId) ? 'active' : ''}" data-project-id="${p.project_id}">
                     ${escapeHtml(p.project_name || 'Unnamed')}
                 </button>
             `).join('')}
@@ -148,7 +173,7 @@ function renderPortalShell(contentEl, projects, selectedId, initialRow) {
     const questionsCardEl = document.createElement('div');
     questionsCardEl.id = 'portal-questions-card';
     questionsCardEl.className = 'portal-questions-card';
-    if (initialRow) questionsCardEl.innerHTML = buildQuestionsCardHtml(initialRow);
+    setQuestionsCard(questionsCardEl, initialRow);
 
     footerWrap.appendChild(logoCardEl);
     footerWrap.appendChild(questionsCardEl);
@@ -216,7 +241,10 @@ async function initPortal(portalToken) {
 
     document.body.classList.add('portal-mode');
     const projectIdParam = new URLSearchParams(window.location.search).get('project');
-    const selectedId = projectIdParam ? parseInt(projectIdParam, 10) : (projects[0]?.project_id ?? null);
+    const firstId = projects[0]?.project_id ?? null;
+    const requestedId = projectIdParam ? parseInt(projectIdParam, 10) : firstId;
+    const requestedAllowed = projects.some((project) => Number(project.project_id) === Number(requestedId));
+    const selectedId = requestedAllowed ? requestedId : firstId;
 
     const { layout, questionsCardEl, asOfEl } = renderPortalShell(contentEl, projects, selectedId, null);
 
@@ -224,28 +252,27 @@ async function initPortal(portalToken) {
     const navItems = layout.querySelectorAll('.nav-item');
 
     async function loadProject(projectId) {
+        const id = Number(projectId);
         projectCardEl.innerHTML = '<div class="loading">Loading…</div>';
         const { data, error } = await supabase.rpc('get_project_status_by_portal', {
             p_portal_token: portalToken,
-            p_project_id: projectId
+            p_project_id: id
         });
         if (error || !data || !data[0]) {
             projectCardEl.innerHTML = '<p class="error">Unable to load this project.</p>';
+            setQuestionsCard(questionsCardEl, null);
             return;
         }
         const row = data[0];
         projectCardEl.innerHTML = buildCardHtml(row, { skipFooter: true });
-        if (!questionsCardEl.innerHTML.trim()) {
-            questionsCardEl.innerHTML = buildQuestionsCardHtml(row);
-            const asOfDate = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
-            asOfEl.textContent = `Information as of ${asOfDate}`;
-        }
+        setQuestionsCard(questionsCardEl, row);
+        const asOfDate = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+        asOfEl.textContent = `Information as of ${asOfDate}`;
         const url = new URL(window.location.href);
-        url.searchParams.set('project', String(projectId));
+        url.searchParams.set('project', String(id));
         history.replaceState({}, '', url);
         navItems.forEach(btn => {
-            const id = parseInt(btn.dataset.projectId, 10);
-            btn.classList.toggle('active', id === projectId);
+            btn.classList.toggle('active', Number(btn.dataset.projectId) === id);
         });
     }
 
