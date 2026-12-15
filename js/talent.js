@@ -12,6 +12,7 @@ import {
 } from './shared_constants.js';
 import { mountTimeRequests } from './time-requests-ui.js';
 import { talentLoginStatus } from './time-extension.js';
+import { coverageBlock, placementBlock, renderSuggestionCard, suggestCrew } from './schedule-suggestions.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -49,13 +50,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         filterProjectName: null,
         lastLoadedAt: null,
         isAdmin: false,
+        isOps: false,
+        seeds: [],
         accessToken: '',
         logins: []
     };
     const sessionRes = await supabase.auth.getSession();
     state.accessToken = sessionRes.data?.session?.access_token || '';
-    const adminRes = await supabase.rpc('is_admin');
+    const [adminRes, opsRes] = await Promise.all([
+        supabase.rpc('is_admin'),
+        supabase.rpc('is_ops'),
+    ]);
     state.isAdmin = adminRes.data === true;
+    state.isOps = opsRes.data === true;
+    document.getElementById('btn-suggest-crew')?.classList.toggle('hidden', !state.isOps);
+    document.getElementById('btn-trade-seeds')?.classList.toggle('hidden', !state.isAdmin);
     if (state.isAdmin) {
         const { data: logins } = await supabase.rpc('admin_users_list');
         state.logins = logins || [];
@@ -111,6 +120,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (filterEl) filterEl.addEventListener('change', (e) => { state.filterTradeId = e.target.value ? parseInt(e.target.value) : null; renderMatrix(); });
     if (internalBtn) internalBtn.addEventListener('click', openInternalTaskModal);
     document.getElementById('btn-capacity-report')?.addEventListener('click', openCapacityReportModal);
+    document.getElementById('btn-suggest-crew')?.addEventListener('click', openSuggestCrewModal);
+    document.getElementById('btn-trade-seeds')?.addEventListener('click', openTradeSeedsModal);
 
     const talentRefreshBtn = document.getElementById('talent-refresh-btn');
     const doTalentRefresh = async () => {
@@ -154,13 +165,14 @@ document.addEventListener("DOMContentLoaded", async () => {
             state.internalProjectID = internalProj.id;
         }
 
-        const [talentRes, tradeRes, skillRes, availRes, assignRes, activeRes] = await Promise.all([
+        const [talentRes, tradeRes, skillRes, availRes, assignRes, activeRes, seedRes] = await Promise.all([
             supabase.from('shop_talent').select('*').eq('active', true).order('name'),
             supabase.from('shop_trades').select('*').order('name'),
             supabase.from('talent_skills').select('*'),
             supabase.from('talent_availability').select('*'),
-            supabase.from('task_assignments').select(`*, project_tasks (id, project_id, name, trade_id, estimated_hours, projects(name))`),
-            supabase.from('project_tasks').select('*, projects(name), shop_trades(name)').neq('status', 'Completed').neq('status', 'Complete')
+            supabase.from('task_assignments').select(`*, project_tasks (id, project_id, name, trade_id, estimated_hours, projects(name, account_id))`),
+            supabase.from('project_tasks').select('*, projects(name, account_id), shop_trades(name)').neq('status', 'Completed').neq('status', 'Complete'),
+            supabase.from('schedule_trade_seeds').select('id, trade_id, talent_id')
         ]);
 
         state.talent = talentRes.data || [];
@@ -168,6 +180,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.skills = skillRes.data || [];
         state.availability = availRes.data || [];
         state.assignments = assignRes.data || [];
+        state.seeds = seedRes.error ? [] : (seedRes.data || []);
         state.activeTasks = (activeRes.data || []).filter(task => !isClosedTaskStatus(task.status));
 
         state.lastLoadedAt = Date.now();
@@ -534,6 +547,77 @@ document.addEventListener("DOMContentLoaded", async () => {
         e.preventDefault();
         e.dataTransfer.dropEffect = draggingPayload?.mode === 'move' ? 'move' : 'copy';
     }
+
+    async function writeTaskAssignment({ task, person, dateStr, hours }) {
+        const { error: upsertError } = await supabase.from('task_assignments').upsert({
+            task_id: task.id,
+            talent_id: person.id,
+            assigned_date: dateStr,
+            hours,
+        }, { onConflict: 'task_id, talent_id, assigned_date' });
+        if (upsertError) return upsertError;
+        const { error: availError } = await supabase.from('talent_availability').delete().match({
+            talent_id: person.id,
+            date: dateStr,
+        });
+        if (availError) return availError;
+        if (!task.assigned_talent_id) {
+            const { error: taskError } = await supabase.from('project_tasks').update({
+                assigned_talent_id: person.id,
+            }).eq('id', task.id);
+            if (taskError) return taskError;
+            task.assigned_talent_id = person.id;
+        }
+        return null;
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function suggestionWorld(rangeStart, rangeEnd, catalog) {
+        return {
+            tasks: state.unassignedTasks.filter(task => !isZzTestCrew({ name: task.name }) && !isZzTestCrew({ name: task.projects?.name })).map(task => ({
+                id: task.id,
+                name: task.name,
+                project_id: task.project_id,
+                project_name: task.projects?.name || '',
+                account_id: task.projects?.account_id ?? null,
+                trade_id: task.trade_id,
+                estimated_hours: task.estimated_hours,
+                remaining_hours: task.remaining_hours,
+                start_date: task.start_date,
+                end_date: task.end_date,
+                dependency_task_id: task.dependency_task_id,
+            })),
+            catalog: catalog || [],
+            people: state.talent,
+            skills: state.skills,
+            availability: state.availability,
+            assignments: state.assignments.map(row => ({
+                task_id: row.task_id,
+                talent_id: row.talent_id,
+                assigned_date: row.assigned_date,
+                hours: getAssignmentBookedHours(row),
+                trade_id: row.project_tasks?.trade_id ?? null,
+                task_name: row.project_tasks?.name || '',
+                project_id: row.project_tasks?.project_id ?? null,
+                project_name: row.project_tasks?.projects?.name || '',
+                account_id: row.project_tasks?.projects?.account_id ?? null,
+                talent_name: state.talent.find(person => String(person.id) === String(row.talent_id))?.name || '',
+            })),
+            seeds: state.seeds,
+            trades: state.trades,
+            rangeStart,
+            rangeEnd,
+            today: dayjs().format('YYYY-MM-DD'),
+        };
+    }
     function handleDragEnter(e) { e.preventDefault(); if (e.target.classList.contains('grid-cell')) e.target.classList.add('grid-cell-droppable'); }
     function handleDragLeave(e) { if (e.target.classList.contains('grid-cell')) e.target.classList.remove('grid-cell-droppable'); }
 
@@ -615,20 +699,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (deleteError) error = deleteError;
         }
         if (!error) {
-            const { error: upsertError } = await supabase.from('task_assignments').upsert({
-                task_id: draggingTask.id,
-                talent_id: person.id,
-                assigned_date: dateStr,
-                hours: explicitHours // Save explicit hours to DB
-            }, { onConflict: 'task_id, talent_id, assigned_date' });
-            if (upsertError) error = upsertError;
+            error = await writeTaskAssignment({
+                task: draggingTask,
+                person,
+                dateStr,
+                hours: explicitHours,
+            });
         }
 
         if (!error) {
-            await supabase.from('talent_availability').delete().match({ talent_id: person.id, date: dateStr });
-            if (!draggingTask.assigned_talent_id) {
-                await supabase.from('project_tasks').update({ assigned_talent_id: person.id }).eq('id', draggingTask.id);
-            }
             // Background sync to ensure consistency (DB is source of truth)
             setTimeout(() => loadTalentData(), 500); 
         } else {
@@ -948,6 +1027,255 @@ document.addEventListener("DOMContentLoaded", async () => {
                 loadTalentData();
             });
         }, 50);
+    }
+
+    function openSuggestCrewModal() {
+        if (!state.isOps) return;
+        const start = state.viewDate.format('YYYY-MM-DD');
+        const end = state.viewDate.add(6, 'day').format('YYYY-MM-DD');
+        showModal('Suggest crew', `
+            <p class="talent-modal-intro">Suggestions only. Nothing is scheduled until you accept or swap.</p>
+            <div class="talent-suggest-range">
+                <label>From <input type="date" id="suggest-start" class="form-control" value="${start}"></label>
+                <label>To <input type="date" id="suggest-end" class="form-control" value="${end}"></label>
+                <button type="button" id="suggest-run" class="btn-primary">Suggest crew</button>
+            </div>
+            <div id="suggest-results" class="talent-suggest-results"></div>
+        `, null, false, '<button id="modal-cancel-btn" class="btn-secondary">Close</button>');
+        document.getElementById('suggest-run')?.addEventListener('click', runCrewSuggestions);
+    }
+
+    async function runCrewSuggestions() {
+        const button = document.getElementById('suggest-run');
+        const results = document.getElementById('suggest-results');
+        const rangeStart = document.getElementById('suggest-start')?.value;
+        const rangeEnd = document.getElementById('suggest-end')?.value;
+        if (!results || !rangeStart || !rangeEnd || rangeStart > rangeEnd) {
+            showToast('Choose a start and end date.', 'error');
+            return;
+        }
+        if (button) button.disabled = true;
+        const missing = [...new Set(state.unassignedTasks
+            .map(task => task.dependency_task_id)
+            .filter(id => id && !state.activeTasks.some(task => String(task.id) === String(id))))];
+        let catalog = state.activeTasks.map(task => ({
+            id: task.id,
+            name: task.name,
+            end_date: task.end_date,
+            project_name: task.projects?.name || '',
+        }));
+        if (missing.length) {
+            const { data } = await supabase.from('project_tasks').select('id, name, end_date, projects(name)').in('id', missing);
+            catalog = catalog.concat((data || []).map(task => ({
+                id: task.id,
+                name: task.name,
+                end_date: task.end_date,
+                project_name: task.projects?.name || '',
+            })));
+        }
+        const input = suggestionWorld(rangeStart, rangeEnd, catalog);
+        const rows = suggestCrew(input);
+        if (!rows.length) {
+            results.innerHTML = '<div class="talent-modal-empty">No one fits those dates.</div>';
+            if (button) button.disabled = false;
+            return;
+        }
+        const batchId = crypto.randomUUID();
+        const { data, error } = await supabase.from('schedule_suggestions').insert(rows.map(row => ({
+            batch_id: batchId,
+            task_id: row.task_id,
+            talent_id: row.talent_id,
+            suggested_date: row.suggested_date,
+            hours: row.hours,
+            rank: row.rank,
+            score: row.score,
+            reason: row.reason,
+        }))).select('id, task_id, talent_id, suggested_date, hours, rank, reason');
+        if (button) button.disabled = false;
+        if (error || !data) {
+            results.innerHTML = `<div class="talent-modal-empty">${escapeHtml(error?.message || 'Could not save suggestions.')}</div>`;
+            return;
+        }
+        const savedRows = data.map(row => {
+            const source = rows.find(item => String(item.task_id) === String(row.task_id) && item.rank === row.rank);
+            return {
+                ...row,
+                kind: source?.kind || 'plan',
+                slot_key: source?.slot_key || `${row.task_id}|${row.suggested_date}`,
+            };
+        });
+        const planBySlot = new Map(savedRows.filter(row => row.kind === 'plan').map(row => [row.slot_key, row.id]));
+        savedRows.forEach(row => {
+            if (row.kind === 'alternative') row.plan_id = planBySlot.get(row.slot_key) || null;
+        });
+        const saved = new Map(savedRows.map(row => [String(row.id), row]));
+        results._catalog = catalog;
+        results._rangeStart = rangeStart;
+        results._rangeEnd = rangeEnd;
+        results._saved = saved;
+        const ordered = [...savedRows].sort((a, b) => String(a.task_id).localeCompare(String(b.task_id)) || a.rank - b.rank);
+        results.innerHTML = ordered.map(row => suggestionCard(row)).join('');
+        results.querySelectorAll('[data-suggest-action]').forEach(control => {
+            control.addEventListener('click', () => decideSuggestion(control));
+        });
+    }
+
+    function suggestionCard(row) {
+        const task = state.unassignedTasks.find(item => String(item.id) === String(row.task_id))
+            || state.activeTasks.find(item => String(item.id) === String(row.task_id));
+        const person = state.talent.find(item => String(item.id) === String(row.talent_id));
+        const others = state.talent.filter(item => String(item.id) !== String(row.talent_id) && !isZzTestCrew(item));
+        const options = others.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('');
+        const title = `${task?.projects?.name || task?.project_name || 'Task'} · ${task?.name || 'Task'}`;
+        return renderSuggestionCard(row, {
+            title,
+            personName: person?.name || 'Person',
+            dateLabel: dayjs(row.suggested_date).format('ddd MMM D'),
+            hoursLabel: formatHours(row.hours),
+            swapOptions: options,
+        });
+    }
+
+    function slotCards(slot) {
+        const results = document.getElementById('suggest-results');
+        if (!results || !slot) return [];
+        return [...results.querySelectorAll('[data-slot]')].filter(card => card.dataset.slot === slot);
+    }
+
+    function setSlotEnabled(slot, enabled) {
+        slotCards(slot).forEach(card => {
+            card.querySelectorAll('button, select').forEach(control => { control.disabled = !enabled; });
+        });
+    }
+
+    async function decideSuggestion(control) {
+        const results = document.getElementById('suggest-results');
+        const card = control.closest('article[data-suggestion-id]');
+        const id = card?.dataset.suggestionId;
+        const action = control.dataset.suggestAction;
+        const suggestion = results?._saved?.get(String(id));
+        if (!suggestion || !action || control.disabled) return;
+        if (suggestion.kind === 'alternative' && action === 'accepted') return;
+        const outcomeId = suggestion.kind === 'alternative' && action === 'swapped'
+            ? suggestion.plan_id
+            : id;
+        if (action === 'rejected') {
+            const logged = await recordSuggestionOutcome(card, id, { outcome: 'rejected' });
+            if (logged && suggestion.kind !== 'alternative') setSlotEnabled(suggestion.slot_key, false);
+            return;
+        }
+        if (!outcomeId) {
+            showToast('That suggestion is no longer on the list.', 'error');
+            return;
+        }
+        setSlotEnabled(suggestion.slot_key, false);
+        await loadTalentData();
+        const input = suggestionWorld(results._rangeStart, results._rangeEnd, results._catalog);
+        const swapId = suggestion.kind === 'alternative'
+            ? suggestion.talent_id
+            : (action === 'swapped' ? card.querySelector('.talent-suggest-swap')?.value : suggestion.talent_id);
+        const person = state.talent.find(item => String(item.id) === String(swapId));
+        const task = state.activeTasks.find(item => String(item.id) === String(suggestion.task_id));
+        if (!person || !task) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast('That person or task is no longer available.', 'error');
+            return;
+        }
+        if (action === 'swapped' && String(person.id) === String(results._saved.get(String(outcomeId))?.talent_id)) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast('Pick a different person to swap.', 'error');
+            return;
+        }
+        const covered = coverageBlock(task, suggestion.hours);
+        if (covered) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast(covered, 'error');
+            return;
+        }
+        const block = placementBlock(input, {
+            task,
+            talentId: person.id,
+            date: suggestion.suggested_date,
+            hours: Number(suggestion.hours),
+        });
+        if (block) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast(block, 'error');
+            return;
+        }
+        const writeError = await writeTaskAssignment({
+            task,
+            person,
+            dateStr: suggestion.suggested_date,
+            hours: Number(suggestion.hours),
+        });
+        if (writeError) {
+            setSlotEnabled(suggestion.slot_key, true);
+            showToast(writeError.message || 'Could not schedule that day.', 'error');
+            return;
+        }
+        const outcome = action === 'swapped' ? {
+            outcome: 'swapped',
+            outcome_talent_id: person.id,
+        } : { outcome: 'accepted' };
+        const logged = await recordSuggestionOutcome(card, outcomeId, outcome);
+        if (!logged) {
+            setSlotEnabled(suggestion.slot_key, true);
+            return;
+        }
+        setSlotEnabled(suggestion.slot_key, false);
+        showToast(action === 'swapped' ? `Swapped to ${person.name}.` : `Assigned ${person.name}.`);
+        await loadTalentData();
+    }
+
+    async function recordSuggestionOutcome(card, id, patch) {
+        const { error } = await supabase.from('schedule_suggestions').update(patch).eq('id', id);
+        if (error) {
+            showToast(error.message || 'Could not save that decision.', 'error');
+            return false;
+        }
+        card.querySelectorAll('button, select').forEach(control => { control.disabled = true; });
+        return true;
+    }
+
+    function openTradeSeedsModal() {
+        if (!state.isAdmin) return;
+        const tradeOptions = state.trades.map(trade => `<option value="${trade.id}">${escapeHtml(trade.name)}</option>`).join('');
+        const people = state.talent.filter(person => !isZzTestCrew(person));
+        const personOptions = people.map(person => `<option value="${person.id}">${escapeHtml(person.name)}</option>`).join('');
+        const rows = state.seeds.map(seed => {
+            const trade = state.trades.find(item => String(item.id) === String(seed.trade_id));
+            const person = state.talent.find(item => String(item.id) === String(seed.talent_id));
+            return `<li data-seed-id="${escapeHtml(seed.id)}">${escapeHtml(trade?.name || 'Trade')} → ${escapeHtml(person?.name || 'Person')} <button type="button" class="btn-secondary" data-remove-seed="${escapeHtml(seed.id)}">Remove</button></li>`;
+        }).join('');
+        showModal('Trade seeds', `
+            <p class="talent-modal-intro">Optional cold-start mapping. This list stays empty until you add one.</p>
+            ${rows ? `<ul class="talent-seed-list">${rows}</ul>` : '<div class="talent-modal-empty">No trade seeds yet.</div>'}
+            <div class="talent-suggest-range">
+                <select id="seed-trade" class="form-control">${tradeOptions}</select>
+                <select id="seed-person" class="form-control">${personOptions}</select>
+                <button type="button" id="seed-add" class="btn-primary">Add</button>
+            </div>
+        `, null, false, '<button id="modal-cancel-btn" class="btn-secondary">Close</button>');
+        document.getElementById('seed-add')?.addEventListener('click', async () => {
+            const tradeId = document.getElementById('seed-trade')?.value;
+            const talentId = document.getElementById('seed-person')?.value;
+            if (!tradeId || !talentId) return;
+            const { error } = await supabase.from('schedule_trade_seeds').insert({ trade_id: tradeId, talent_id: talentId });
+            if (error) { showToast(error.message, 'error'); return; }
+            showToast('Trade seed added.');
+            await loadTalentData();
+            openTradeSeedsModal();
+        });
+        document.querySelectorAll('[data-remove-seed]').forEach(button => {
+            button.addEventListener('click', async () => {
+                const { error } = await supabase.from('schedule_trade_seeds').delete().eq('id', button.dataset.removeSeed);
+                if (error) { showToast(error.message, 'error'); return; }
+                showToast('Trade seed removed.');
+                await loadTalentData();
+                openTradeSeedsModal();
+            });
+        });
     }
 
     function openCapacityReportModal() {
