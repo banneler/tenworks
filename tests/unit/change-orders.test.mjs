@@ -54,6 +54,34 @@ describe('project date changes', () => {
     });
 });
 
+describe('change order approval hardening', () => {
+    const sql = readFileSync(new URL('../../supabase/migrations/20261215233000_change_order_approval_hardening.sql', import.meta.url), 'utf8');
+
+    it('requires an admin to enter approved or sent_to_client and to leave a signed order', () => {
+        assert.match(sql, /new\.status in \('approved', 'sent_to_client'\)/);
+        assert.match(sql, /Only an admin can approve a change order or send it to the client/);
+        assert.match(sql, /old\.status in \('client_approved', 'client_rejected'\)/);
+        assert.match(sql, /Only an admin can change a signed change order/);
+        assert.match(sql, /public\.is_admin\(\)/);
+    });
+
+    it('forces non-admin inserts to draft or pending_approval and assigns co_number', () => {
+        assert.match(sql, /new\.status not in \('draft', 'pending_approval'\)/);
+        assert.match(sql, /new\.status := 'draft'/);
+        assert.match(sql, /new\.co_number := 'CO-' \|\| lpad\(next_n::text, 3, '0'\)/);
+    });
+
+    it('keeps client sign-off inside the portal and locks cost after approval', () => {
+        assert.match(sql, /current_setting\('tenworks\.portal_sign', true\) is distinct from '1'/);
+        assert.match(sql, /Client sign-off is only accepted from the customer portal/);
+        assert.match(sql, /old\.status is distinct from 'sent_to_client'/);
+        assert.match(sql, /new\.amount is distinct from old\.amount/);
+        assert.match(sql, /new\.schedule_impact_days is distinct from old\.schedule_impact_days/);
+        assert.match(sql, /Only an admin can change cost or schedule impact after approval/);
+        assert.match(sql, /before insert or update/);
+    });
+});
+
 describe('change order migration', () => {
     const sql = readFileSync(new URL('../../supabase/migrations/20261215230000_change_orders_and_date_log.sql', import.meta.url), 'utf8');
 

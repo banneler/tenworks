@@ -15,7 +15,7 @@ Each project numbers its own orders `CO-001`, `CO-002`, and so on.
 1. **Draft** — created from Project detail.
 2. **Pending approval** — submitted from the draft.
 3. **Approved** — an admin (`is_admin` on the account, which is how Drew approves) approves it. The database rejects this step for anyone else.
-4. **Sent to client** — staff send the approved order to the customer portal.
+4. **Sent to client** — an admin sends the approved order to the customer portal. A non-admin cannot insert or move a row into approved or sent to client, cannot change cost or schedule impact after approval, and cannot reopen a client-signed order.
 5. **Client approved** or **Client rejected** — the customer types their name on `status.html` and approves or declines. That sign-off only runs through `portal_sign_change_order`, which checks the project token or the contact portal token.
 
 **Revised total** adds the original contract value and change orders in **approved** or **client approved** only. Drafts, pending orders, sent orders, and rejected orders stay off the total.
