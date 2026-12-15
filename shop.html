@@ -53,6 +53,16 @@
                     <h1 class="page-title">The Shop</h1>
                     <button type="button" id="shop-refresh-btn" class="btn-secondary"><i class="fas fa-sync-alt"></i> Refresh</button>
                 </div>
+                <div class="section-card ai-briefing-card" id="shop-briefing-card" style="margin-bottom: 20px;">
+                    <div class="section-card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+                        <h2 class="section-title" style="margin: 0;">Shop briefing</h2>
+                        <button type="button" id="shop-briefing-refresh" class="btn-secondary" hidden>Refresh now</button>
+                    </div>
+                    <div class="ai-briefing-card-body" style="padding: 12px 16px;">
+                        <p id="shop-briefing-summary" style="margin: 0 0 12px; color: var(--text-medium);">Loading the shop briefing…</p>
+                        <div id="shop-briefing-list"></div>
+                    </div>
+                </div>
                 <div id="time-requests-panel"></div>
 
                 <!-- Metrics Row -->

@@ -1,1 +1,6 @@
-{ "outputDirectory": "." }
+{
+  "outputDirectory": ".",
+  "crons": [
+    { "path": "/api/shop-briefing", "schedule": "0 12 * * *" }
+  ]
+}
