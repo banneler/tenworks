@@ -116,6 +116,7 @@ function buildCardHtml(row, opts = {}) {
         </div>
         ${milestoneHtml}
         ${payHtml}
+        <div class="portal-change-orders" id="portal-change-orders"></div>
     `;
 
     const footerBlock = skipFooter ? '' : `
@@ -223,6 +224,7 @@ async function initSingle(token) {
         Number(row.project_id) || 0,
         row
     );
+    await loadPortalChangeOrders(token, row.project_id || null);
 }
 
 async function initPortal(portalToken) {
@@ -274,6 +276,7 @@ async function initPortal(portalToken) {
         navItems.forEach(btn => {
             btn.classList.toggle('active', Number(btn.dataset.projectId) === id);
         });
+        await loadPortalChangeOrders(portalToken, id);
     }
 
     navItems.forEach(btn => {
@@ -306,6 +309,50 @@ async function init() {
     } finally {
         hideGlobalLoader();
     }
+}
+
+async function loadPortalChangeOrders(token, projectId) {
+    const host = document.getElementById('portal-change-orders');
+    if (!host || !token) return;
+    const { data, error } = await supabase.rpc('portal_list_change_orders', {
+        p_token: token,
+        p_project_id: projectId == null ? null : Number(projectId),
+    });
+    if (error || !data || !data.length) {
+        host.innerHTML = '';
+        return;
+    }
+    host.innerHTML = data.map(order => `
+        <div class="portal-co">
+            <div class="label">${escapeHtml(order.co_number || 'Change order')}</div>
+            <div class="value">${escapeHtml(order.description || '')}</div>
+            ${order.reason ? `<div style="color:var(--dim); margin-top:4px;">${escapeHtml(order.reason)}</div>` : ''}
+            <div style="color:var(--dim); margin-top:6px;">Cost ${escapeHtml(order.amount ?? 0)} · Schedule ${escapeHtml(order.schedule_impact_days ?? 0)} days</div>
+            <input class="mobile-input portal-co-sign" data-sign-for="${escapeAttr(order.id)}" placeholder="Type your name to sign" autocomplete="name">
+            <div class="portal-co-actions">
+                <button type="button" class="btn-pay" data-sign-decision="approve" data-order-id="${escapeAttr(order.id)}">Approve</button>
+                <button type="button" class="portal-co-decline" data-sign-decision="decline" data-order-id="${escapeAttr(order.id)}">Decline</button>
+            </div>
+        </div>
+    `).join('');
+    host.querySelectorAll('[data-sign-decision]').forEach(button => {
+        button.addEventListener('click', async () => {
+            const name = host.querySelector(`[data-sign-for="${button.dataset.orderId}"]`)?.value?.trim();
+            if (!name || name.length < 2) return;
+            const { error: signError } = await supabase.rpc('portal_sign_change_order', {
+                p_token: token,
+                p_project_id: projectId == null ? null : Number(projectId),
+                p_change_order_id: button.dataset.orderId,
+                p_decision: button.dataset.signDecision,
+                p_signed_name: name,
+            });
+            if (signError) {
+                button.insertAdjacentHTML('afterend', `<div class="error">${escapeHtml(signError.message)}</div>`);
+                return;
+            }
+            await loadPortalChangeOrders(token, projectId);
+        });
+    });
 }
 
 function escapeHtml(s) {
