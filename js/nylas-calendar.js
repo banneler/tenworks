@@ -114,17 +114,40 @@ export function mountNylasCalendar(supabase, { showModal, showToast }) {
         );
     }
 
+    let upcomingEvents = [];
+
+    function showEventDetail(ev) {
+        const start = new Date(Number(ev.startTime) * 1000);
+        const end = ev.endTime != null ? new Date(Number(ev.endTime) * 1000) : null;
+        const when = start.toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        const range = end && !Number.isNaN(end.getTime())
+            ? `${when} – ${end.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+            : when;
+        const notes = ev.description ? String(ev.description).replace(/<[^>]+>/g, ' ') : '';
+        showModal(
+            ev.title || '(No title)',
+            `<p>${escapeHtml(range)}</p>${ev.location ? `<p>${escapeHtml(ev.location)}</p>` : ''}${notes ? `<p>${escapeHtml(notes)}</p>` : ''}`,
+            null,
+            false,
+            `<button id="modal-ok-btn" class="btn-primary">Close</button>`
+        );
+    }
+
     function renderUpcoming(events) {
+        upcomingEvents = events;
         if (!events.length) {
             list.innerHTML = '<p class="cc-calendar-empty">No upcoming events</p>';
             return;
         }
         const groups = groupEventsByDay(events);
+        const openAttr = integrationState?.demo
+            ? (ev) => ` data-cc-event="${escapeHtml(ev.id || '')}"`
+            : () => '';
         list.innerHTML = groups.map((group) => `
             <section class="cc-calendar-day-group">
                 <div class="cc-calendar-day-header">${escapeHtml(formatDayGroupLabel(group.date))}</div>
                 ${group.events.map((ev) => `
-                    <div class="cc-calendar-item">
+                    <div class="cc-calendar-item"${openAttr(ev)}>
                         <span class="cc-event-bullet" style="background:${escapeHtml(ev.color || 'var(--primary-blue)')}"></span>
                         <div class="cc-calendar-item-when">${escapeHtml(formatEventTime(ev))}</div>
                         <div class="cc-calendar-item-body">
@@ -370,6 +393,12 @@ export function mountNylasCalendar(supabase, { showModal, showToast }) {
         if (blockDemo()) return;
         openEventForm();
     });
+    list?.addEventListener('click', (event) => {
+        const row = event.target.closest('[data-cc-event]');
+        if (!row || !integrationState?.demo) return;
+        const ev = upcomingEvents.find((item) => String(item.id) === row.dataset.ccEvent);
+        if (ev) showEventDetail(ev);
+    });
     monthBtn?.addEventListener('click', () => openMonth());
     document.getElementById('cc-month-calendar-close')?.addEventListener('click', closeMonth);
     document.getElementById('cc-month-prev-btn')?.addEventListener('click', () => shiftMonth(-1));
@@ -391,7 +420,7 @@ export function mountNylasCalendar(supabase, { showModal, showToast }) {
         const ev = monthEvents.find((item) => String(item.id) === button.dataset.eventId);
         if (!ev) return;
         if (integrationState?.demo) {
-            showToast(DEMO_OFF_TOAST, 'info');
+            showEventDetail(ev);
             return;
         }
         const start = new Date(Number(ev.startTime) * 1000);
