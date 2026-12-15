@@ -71,6 +71,18 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (linkedTask) return Math.min(normalized, 8);
         return 0;
     }
+    function formatHours(value) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return '0';
+        return String(Math.round(n * 10) / 10);
+    }
+    function isZzTestCrew(person) {
+        return String(person?.name || '').startsWith('ZZ ');
+    }
+    function isClosedTaskStatus(status) {
+        const s = String(status || '').trim().toLowerCase();
+        return s === 'completed' || s === 'complete';
+    }
 
     // ------------------------------------------------------------------------
     // 3. LISTENERS
@@ -134,7 +146,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             supabase.from('talent_skills').select('*'),
             supabase.from('talent_availability').select('*'),
             supabase.from('task_assignments').select(`*, project_tasks (id, project_id, name, trade_id, estimated_hours, projects(name))`),
-            supabase.from('project_tasks').select('*, projects(name), shop_trades(name)').neq('status', 'Completed') 
+            supabase.from('project_tasks').select('*, projects(name), shop_trades(name)').neq('status', 'Completed').neq('status', 'Complete')
         ]);
 
         state.talent = talentRes.data || [];
@@ -142,7 +154,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.skills = skillRes.data || [];
         state.availability = availRes.data || [];
         state.assignments = assignRes.data || [];
-        state.activeTasks = activeRes.data || [];
+        state.activeTasks = (activeRes.data || []).filter(task => !isClosedTaskStatus(task.status));
 
         state.lastLoadedAt = Date.now();
         hideStalenessBanner();
@@ -156,8 +168,9 @@ document.addEventListener("DOMContentLoaded", async () => {
             ? state.activeTasks.filter(t => t.project_id == state.filterProjectId)
             : state.activeTasks;
         state.unassignedTasks = tasksSource.filter(task => {
-            const daysBooked = state.assignments.filter(a => a.task_id === task.id).length;
-            const hoursBooked = daysBooked * 8;
+            const hoursBooked = state.assignments
+                .filter(a => String(a.task_id) === String(task.id))
+                .reduce((sum, a) => sum + getAssignmentBookedHours(a), 0);
             const remaining = (task.estimated_hours || 0) - hoursBooked;
 
             task.remaining_hours = remaining > 0 ? remaining : 0;
@@ -228,7 +241,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                             ${task.shop_trades?.name || 'Task'}
                         </span>
                         <span class="talent-pool-hours-pill">
-                            ${booked} / ${total} hrs
+                            ${formatHours(booked)} / ${formatHours(total)} hrs
                         </span>
                     </div>
                     <div class="talent-pool-task-name">${task.name}</div>
@@ -240,7 +253,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     </div>
                     <div class="talent-pool-meta-row">
                         <span class="talent-pool-date"><i class="far fa-calendar"></i> ${s}</span>
-                        <span class="talent-pool-remaining" style="color:${color};">${remaining}h left</span>
+                        <span class="talent-pool-remaining" style="color:${color};">${formatHours(remaining)}h left</span>
                         <a href="${scheduleUrl}" class="staging-link talent-pool-schedule-link" title="View on Schedule" onclick="event.stopPropagation();">Schedule</a>
                     </div>
                 </div>
@@ -285,17 +298,17 @@ document.addEventListener("DOMContentLoaded", async () => {
             // This is "Total Shop Load" for that day across ALL visible people
             // But we want "Load vs Capacity" for the header
             // Let's sum up individual capacities
-            const visibleIds = visibleTalent.map(t => t.id);
-            const ptoIds = new Set(state.availability.filter(a => a.date === dateStr && a.status === 'PTO' && visibleIds.includes(a.talent_id)).map(a => a.talent_id));
-            // Day capacity = Σ(hours_per_week)/5 for visible people not on PTO (not ×8 flat).
-            const totalCapacityHours = Math.round(visibleTalent.reduce((sum, t) => {
+            const capacityTalent = visibleTalent.filter(t => !isZzTestCrew(t));
+            const capacityIds = capacityTalent.map(t => t.id);
+            const ptoIds = new Set(state.availability.filter(a => a.date === dateStr && a.status === 'PTO' && capacityIds.includes(a.talent_id)).map(a => a.talent_id));
+            // Day capacity = Σ(hours_per_week)/5 for real crew not on PTO. ZZ test names stay on the rows only.
+            const totalCapacityHours = capacityTalent.reduce((sum, t) => {
                 if (ptoIds.has(t.id)) return sum;
                 const hpw = Number(t.hours_per_week);
                 return sum + ((Number.isFinite(hpw) && hpw > 0 ? hpw : 40) / 5);
-            }, 0));
+            }, 0);
             
-            // Filter bookings to ONLY visible people
-            const visibleBookings = state.assignments.filter(a => a.assigned_date === dateStr && visibleIds.includes(a.talent_id));
+            const visibleBookings = state.assignments.filter(a => a.assigned_date === dateStr && capacityIds.includes(a.talent_id));
             const visibleLoadHours = visibleBookings.reduce((sum, a) => sum + getAssignmentBookedHours(a), 0);
 
             const metricClass = visibleLoadHours > totalCapacityHours
@@ -307,7 +320,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <div class="talent-header-day ${isToday ? 'talent-header-day-today' : ''}">${d.format('DD')}</div>
                     <div class="talent-header-weekday">${d.format('ddd')}</div>
                     <div class="talent-header-metric ${metricClass}">
-                        ${visibleLoadHours}h / ${totalCapacityHours}h
+                        ${formatHours(visibleLoadHours)}h / ${formatHours(totalCapacityHours)}h
                     </div>
                 </div>`;
         }
@@ -381,6 +394,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 cell.style.alignItems = 'center'; // Center vertically
                 cell.style.padding = '4px'; 
                 cell.style.gap = '2px';
+                cell.style.overflow = 'hidden';
+                cell.style.boxSizing = 'border-box';
+                cell.style.minWidth = '0';
+                cell.style.position = 'relative';
                 cell.style.transition = 'background 0.2s';
                 
                 if (isWeekend) cell.style.backgroundColor = 'rgba(255, 50, 50, 0.08)';
@@ -391,22 +408,34 @@ document.addEventListener("DOMContentLoaded", async () => {
                     cell.innerHTML = '<i class="fas fa-plane talent-pto-icon"></i>';
                 } else if (dailyAssignments.length > 0) {
                     
-                    // Render Chips horizontally based on hours
+                    const dayHours = dailyAssignments.reduce((sum, assign) => sum + getAssignmentBookedHours(assign), 0);
+                    const overHours = dayHours - 8;
+                    if (overHours > 0) {
+                        cell.classList.add('talent-cell-over');
+                        const badge = document.createElement('span');
+                        badge.className = 'talent-overbook-badge';
+                        badge.textContent = `+${formatHours(overHours)}h`;
+                        cell.appendChild(badge);
+                    }
                     dailyAssignments.forEach(assign => {
                         const task = assign.project_tasks;
                         const tradeColor = getTradeColor(task.trade_id);
                         
                         const hours = getAssignmentBookedHours(assign);
-                        const widthPercent = (hours / 8) * 100;
+                        const share = dayHours > 8 ? hours / dayHours : hours / 8;
 
                         const chip = document.createElement('div');
+                        chip.className = 'talent-chip';
                         chip.style.backgroundColor = 'rgba(255, 255, 255, 0.1)';
                         chip.style.borderLeft = `3px solid ${tradeColor}`;
                         chip.style.color = 'white';
                         chip.style.fontSize = '0.65rem';
-                        chip.style.height = '80%'; // Takes up most of the row height
-                        chip.style.width = `${widthPercent}%`; // Proportional Width
-                        chip.style.flexShrink = '0'; // Don't shrink below width
+                        chip.style.height = '80%';
+                        chip.style.flex = dayHours > 8 ? `${hours} 1 0px` : `0 1 ${share * 100}%`;
+                        chip.style.width = dayHours > 8 ? 'auto' : `${share * 100}%`;
+                        chip.style.maxWidth = dayHours > 8 ? '100%' : `${share * 100}%`;
+                        chip.style.minWidth = '0';
+                        chip.style.boxSizing = 'border-box';
                         chip.style.borderRadius = '2px';
                         chip.style.overflow = 'hidden';
                         chip.style.display = 'flex';
@@ -416,12 +445,11 @@ document.addEventListener("DOMContentLoaded", async () => {
                         chip.style.cursor = 'grab';
                         chip.draggable = true;
                         
-                        // Inner Content
                         chip.innerHTML = `
-                            <div class="talent-chip-hours" style="color:${tradeColor};">${hours}h</div>
+                            <div class="talent-chip-hours" style="color:${tradeColor};">${formatHours(hours)}h</div>
                             <div class="talent-chip-name">${task.name}</div>
                         `;
-                        chip.title = `${task.projects?.name} - ${task.name} (${hours} hrs)`;
+                        chip.title = `${task.projects?.name} - ${task.name} (${formatHours(hours)} hrs)`;
                         chip.addEventListener('dragstart', (e) => handleDragStart(e, task, {
                             mode: 'move',
                             sourceTalentId: person.id,
@@ -805,7 +833,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <label class="talent-schedule-label" style="margin-top:10px;">Task window</label>
                 <div>${startLabel} to ${endLabel}</div>
                 <label class="talent-schedule-label" style="margin-top:10px;">Estimated hours</label>
-                <div>${task.estimated_hours ?? 0}h</div>
+                <div>${formatHours(task.estimated_hours ?? 0)}h</div>
             </div>
             <div class="talent-schedule-toggle-row">
                 <a href="${scheduleUrl}" class="btn-secondary talent-modal-flex-input" style="text-align:center; text-decoration:none;">Open in Schedule</a>
@@ -835,54 +863,40 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     function openCapacityReportModal() {
-        const viewStart = state.viewDate.startOf('week');
+        const rangeStart = state.viewDate.startOf('day');
+        const rangeEnd = rangeStart.add(state.daysToShow, 'day');
         const weeks = [];
-        const weeksToShow = Math.max(1, Math.ceil((state.daysToShow || 30) / 7));
-        for (let i = 0; i < weeksToShow; i++) {
-            const weekStart = viewStart.add(i * 7, 'day');
+        for (let cursor = rangeStart; cursor.isBefore(rangeEnd); cursor = cursor.add(7, 'day')) {
+            const next = cursor.add(7, 'day');
             weeks.push({
-                start: weekStart.format('YYYY-MM-DD'),
-                label: 'Week of ' + weekStart.format('MMM D'),
-                order: i
+                start: cursor.format('YYYY-MM-DD'),
+                end: next.isAfter(rangeEnd) ? rangeEnd : next,
+                label: 'Week of ' + cursor.format('MMM D'),
+                order: weeks.length
             });
         }
+        const reportTalent = state.talent.filter(p => !isZzTestCrew(p));
         const capacityByPerson = {};
-        state.talent.forEach(p => {
+        reportTalent.forEach(p => {
             capacityByPerson[p.id] = Number(p.hours_per_week) || DEFAULT_HOURS_PER_WEEK;
         });
         const loadByPersonWeek = {};
-        let windowAssignmentCount = 0;
-        let missingTaskLinkCount = 0;
-        let explicitHoursCount = 0;
-        let fallbackHoursCount = 0;
-        let computedWindowLoad = 0;
         state.assignments.forEach(a => {
-            const d = dayjs(a.assigned_date);
-            const weekKey = d.startOf('week').format('YYYY-MM-DD');
-            const inWindow = weeks.some(w => w.start === weekKey);
-            if (inWindow) {
-                windowAssignmentCount++;
-                const explicit = Number(a?.hours);
-                if (Number.isFinite(explicit) && explicit > 0) explicitHoursCount++;
-                else fallbackHoursCount++;
-                const linkedTask = a?.project_tasks || state.activeTasks.find(t => String(t.id) === String(a?.task_id));
-                if (!linkedTask) missingTaskLinkCount++;
-            }
-            const hrs = getAssignmentBookedHours(a);
-            const key = `${a.talent_id}|${weekKey}`;
-            loadByPersonWeek[key] = (loadByPersonWeek[key] || 0) + hrs;
-            if (inWindow) computedWindowLoad += hrs;
+            if (!reportTalent.some(p => String(p.id) === String(a.talent_id))) return;
+            const d = dayjs(a.assigned_date).startOf('day');
+            if (d.isBefore(rangeStart) || !d.isBefore(rangeEnd)) return;
+            const week = weeks.find(w => !d.isBefore(dayjs(w.start)) && d.isBefore(w.end));
+            if (!week) return;
+            const key = `${a.talent_id}|${week.start}`;
+            loadByPersonWeek[key] = (loadByPersonWeek[key] || 0) + getAssignmentBookedHours(a);
         });
         const rows = [];
-        let overloadCount = 0;
         weeks.forEach(w => {
-            state.talent.forEach(p => {
+            reportTalent.forEach(p => {
                 const cap = capacityByPerson[p.id] || DEFAULT_HOURS_PER_WEEK;
-                const key = `${p.id}|${w.start}`;
-                const booked = loadByPersonWeek[key] || 0;
+                const booked = loadByPersonWeek[`${p.id}|${w.start}`] || 0;
                 const pct = cap > 0 ? Math.round((booked / cap) * 100) : 0;
                 const over = booked > cap;
-                if (over) overloadCount++;
                 rows.push({ weekOrder: w.order, weekLabel: w.label, name: p.name, booked, cap, pct, over });
             });
         });
@@ -891,26 +905,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             return a.name.localeCompare(b.name);
         });
         const overloadPeople = new Set(rows.filter(r => r.over).map(r => r.name)).size;
-        const windowCapacityTotal = state.talent.reduce((sum, p) => sum + ((capacityByPerson[p.id] || DEFAULT_HOURS_PER_WEEK) * weeksToShow), 0);
         const tableRows = rows.map(r =>
             `<tr class="${r.over ? 'talent-capacity-row-over' : ''}">
-                <td>${r.name}</td><td>${r.weekLabel}</td><td>${r.booked}h</td><td>${r.cap}h</td>
+                <td>${r.name}</td><td>${r.weekLabel}</td><td>${formatHours(r.booked)}h</td><td>${formatHours(r.cap)}h</td>
                 <td class="${r.over ? 'talent-capacity-pct-over' : ''}">${r.pct}%</td>
                 <td>${r.over ? '<span class="talent-capacity-over-text">Over</span>' : '—'}</td>
             </tr>`
         ).join('');
         showModal('Capacity report (timeline window)', `
-            <p class="talent-capacity-intro">Booked vs capacity by week, then person. Window starts ${viewStart.format('MMM D')} for ${weeksToShow} week(s), based on the current timeline horizon.</p>
+            <p class="talent-capacity-intro">Booked vs capacity by week, then person. Window starts ${rangeStart.format('MMM D')} for ${weeks.length} week(s), based on the current timeline horizon.</p>
             <p class="talent-capacity-intro">Capacity = ${DEFAULT_HOURS_PER_WEEK}h/week default (or <code>hours_per_week</code> on talent).</p>
-            <div class="talent-capacity-debug-row" style="margin: 8px 0 10px; padding: 8px 10px; border: 1px dashed var(--warning-yellow); color: var(--warning-yellow); font-size: 0.8rem;">
-                <strong>Debug:</strong>
-                assignments in window: ${windowAssignmentCount}
-                | explicit hours: ${explicitHoursCount}
-                | fallback hours: ${fallbackHoursCount}
-                | missing task links: ${missingTaskLinkCount}
-                | computed load: ${computedWindowLoad}h
-                | window capacity: ${windowCapacityTotal}h
-            </div>
             ${overloadPeople > 0 ? `<p class="talent-capacity-over-summary">${overloadPeople} person(s) over capacity in this range.</p>` : ''}
             <div class="talent-capacity-table-wrap">
                 <table class="bom-table talent-capacity-table">
@@ -918,7 +922,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <tbody>${tableRows}</tbody>
                 </table>
             </div>
-        `, () => {});
+        `, null, false, '<button id="modal-ok-btn" class="btn-secondary">Close</button>');
     }
 
     await loadTalentData();
