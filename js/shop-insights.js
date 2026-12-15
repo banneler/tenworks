@@ -283,7 +283,7 @@ export function findShopIssues(input = {}) {
             severity: age > 14 ? 'high' : 'med',
             title: `Change order waiting ${age} days`,
             detail: `${projectName.get(String(order.project_id)) || 'Project'} · status ${status}.`,
-            evidence: { change_order_id: order.id, status, age_days: age },
+            evidence: { change_order_id: order.id, status },
             change_order_id: order.id,
             dedupe_key: `change_order_stale:${order.project_id}:${order.id}`,
         }));
@@ -299,7 +299,7 @@ export function findShopIssues(input = {}) {
             severity: age > 3 ? 'high' : 'med',
             title: `More-time request waiting ${age} days`,
             detail: `${projectName.get(String(request.project_id)) || 'Project'} · still pending.`,
-            evidence: { time_request_id: request.id, age_days: age },
+            evidence: { time_request_id: request.id },
             dedupe_key: `time_request_stale:${request.project_id}:${request.id}`,
         }));
     }
@@ -343,8 +343,17 @@ export function summaryFromModel(text) {
     }
 }
 
+export function stableStringify(value) {
+    if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+    if (value && typeof value === 'object') {
+        const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort();
+        return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+    }
+    return JSON.stringify(value);
+}
+
 function evidenceChanged(existing, finding) {
-    return JSON.stringify(existing.evidence || {}) !== JSON.stringify(finding.evidence || {});
+    return stableStringify(existing.evidence || {}) !== stableStringify(finding.evidence || {});
 }
 
 export function planInsightWrites(existingRows, findings, runDate) {

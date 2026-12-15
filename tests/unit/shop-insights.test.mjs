@@ -176,6 +176,8 @@ describe('change control', () => {
         });
         assert.deepEqual(kinds(rows), ['change_order_stale', 'time_request_stale']);
         assert.equal(rows[0].change_order_id, 'old');
+        assert.equal(rows[0].evidence.age_days, undefined);
+        assert.equal(rows[1].evidence.age_days, undefined);
     });
 });
 
@@ -231,6 +233,82 @@ describe('daily run', () => {
         }], today);
         assert.equal(evidence.inserts.length, 0);
         assert.equal(evidence.updates[0].status, 'open');
+    });
+
+    it('does not reopen when stored evidence uses jsonb key order', () => {
+        const past = issues({
+            projects: [{ id: 1, name: 'Hutton', end_date: '2026-12-30', status: 'Active' }],
+            tasks: [{ id: 9, project_id: 1, name: 'Rail', end_date: '2026-12-14', status: 'In Progress', trade_id: 3 }],
+        }).find((row) => row.kind === 'task_past_end');
+        const pastStored = {
+            id: 'pg-task',
+            status: 'ack',
+            dedupe_key: past.dedupe_key,
+            title: past.title,
+            detail: past.detail,
+            severity: past.severity,
+            evidence: { status: past.evidence.status, task_id: past.evidence.task_id, end_date: past.evidence.end_date },
+        };
+        const pastPlan = planInsightWrites([pastStored], [past], today);
+        assert.equal(pastPlan.inserts.length, 0);
+        assert.equal(pastPlan.updates.length, 0);
+
+        const crew = issues({
+            talent: [{ id: 7, name: 'Ada', hours_per_week: 40 }],
+            assignments: [{ id: 1, task_id: 3, talent_id: 7, assigned_date: '2026-12-16', hours: 9 }],
+            tasks: [{ id: 3, project_id: 1, name: 'Rail', trade_id: 1, status: 'Pending' }],
+        }).find((row) => row.kind === 'crew_over_capacity');
+        const crewStored = {
+            id: 'pg-crew',
+            status: 'dismissed',
+            dedupe_key: crew.dedupe_key,
+            title: crew.title,
+            detail: crew.detail,
+            severity: crew.severity,
+            evidence: {
+                off: crew.evidence.off,
+                date: crew.evidence.date,
+                hours: crew.evidence.hours,
+                capacity: crew.evidence.capacity,
+                talent_id: crew.evidence.talent_id,
+            },
+        };
+        const crewPlan = planInsightWrites([crewStored], [crew], today);
+        assert.equal(crewPlan.inserts.length, 0);
+        assert.equal(crewPlan.updates.length, 0);
+    });
+
+    it('keeps an acked stale change order until the severity changes', () => {
+        const order = { id: 'old', project_id: 1, status: 'pending', created_at: '2026-12-09' };
+        const ackedFinding = issues({ changeOrders: [order] })[0];
+        assert.equal(ackedFinding.severity, 'med');
+        const stored = {
+            id: 'co-ack',
+            status: 'ack',
+            dedupe_key: ackedFinding.dedupe_key,
+            title: ackedFinding.title,
+            detail: ackedFinding.detail,
+            severity: ackedFinding.severity,
+            evidence: ackedFinding.evidence,
+        };
+        const nextDay = issues({ today: '2026-12-16', changeOrders: [order] })[0];
+        assert.equal(nextDay.severity, 'med');
+        assert.match(nextDay.title, /7 days/);
+        const held = planInsightWrites([stored], [nextDay], '2026-12-16');
+        assert.equal(held.inserts.length, 0);
+        assert.equal(held.updates.length, 0);
+
+        const older = issues({ today: '2026-12-24', changeOrders: [order] })[0];
+        assert.equal(older.severity, 'high');
+        const reopened = planInsightWrites([stored], [older], '2026-12-24');
+        assert.equal(reopened.inserts.length, 0);
+        assert.equal(reopened.updates.length, 1);
+        assert.equal(reopened.updates[0].status, 'open');
+        assert.equal(reopened.updates[0].severity, 'high');
+
+        const moved = issues({ changeOrders: [{ ...order, status: 'pending_approval' }] })[0];
+        const statusChange = planInsightWrites([stored], [moved], today);
+        assert.equal(statusChange.updates[0].status, 'open');
     });
 
     it('replaces the same day summary instead of inserting another', () => {

@@ -14,7 +14,7 @@ Labor and materials: task or project actual hours above the estimate; a BOM line
 
 Change control: a date-change row with no cause; an external date change with no change order; a change order in `pending` or `pending_approval` older than 5 days; a pending time-extension request older than 1 day.
 
-Each issue has one row, keyed for every status. Ack or Dismiss stays put on the next run when the finding is unchanged. If the severity changes or the evidence changes, that same row is reopened. The morning paragraph is one row per run date and is replaced on Refresh now, not inserted again.
+Each issue has one row, keyed for every status. Ack or Dismiss stays put on the next run when the finding is unchanged. Evidence is compared with keys sorted on both sides, so the order Postgres uses for jsonb does not look like a new finding. A longer wait on the same change order or time request stays acknowledged; that age is only in the title and detail. The row reopens when the severity changes or the change order's status changes. The morning paragraph is one row per run date and is replaced on Refresh now, not inserted again.
 
 ## How it runs
 
