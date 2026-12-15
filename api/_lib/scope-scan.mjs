@@ -4,13 +4,10 @@ import { readGeminiText } from './gemini-result.mjs';
 import {
     baselineHasText,
     noteNeedsRescan,
-    rateLimitAllows,
     scopeScanPrompt,
     shouldStoreScopeFlag,
     validateScopeScan,
 } from '../../js/scope-flags.js';
-
-const HOUR_MS = 60 * 60 * 1000;
 
 async function recordScan(admin, row) {
     const { error } = await admin.from('scope_note_scans').upsert(row, { onConflict: 'note_id' });
@@ -20,13 +17,14 @@ async function recordScan(admin, row) {
 export async function scanStoredNote(admin, { note, baseline, allowModel = true, userId = null, enforceRateLimit = false }) {
     const contentHash = noteContentHash(note.content);
     const noteId = String(note.id);
+    const hasBaseline = baselineHasText(baseline);
     const { data: previous } = await admin
         .from('scope_note_scans')
         .select('note_id, content_hash, outcome, verdict')
         .eq('note_id', noteId)
         .maybeSingle();
-    if (!noteNeedsRescan(previous, contentHash)) return { skipped: 'unchanged' };
-    if (!baselineHasText(baseline)) {
+    if (!noteNeedsRescan(previous, contentHash, { hasBaseline })) return { skipped: 'unchanged' };
+    if (!hasBaseline) {
         await recordScan(admin, {
             note_id: noteId,
             project_id: note.project_id,
@@ -41,16 +39,9 @@ export async function scanStoredNote(admin, { note, baseline, allowModel = true,
     if (!allowModel || !env('GEMINI_API_KEY')) return { skipped: 'no_model' };
     if (enforceRateLimit) {
         if (!userId) return { limited: true };
-        const since = new Date(Date.now() - HOUR_MS).toISOString();
-        const { count, error: countError } = await admin
-            .from('scope_scan_attempts')
-            .select('id', { count: 'exact', head: true })
-            .eq('user_id', userId)
-            .gte('attempted_at', since);
-        if (countError) throw countError;
-        if (!rateLimitAllows(count || 0)) return { limited: true };
-        const { error: attemptError } = await admin.from('scope_scan_attempts').insert({ user_id: userId });
-        if (attemptError) throw attemptError;
+        const { data: allowed, error: limitError } = await admin.rpc('claim_scope_scan_attempt', { p_user_id: userId });
+        if (limitError) throw limitError;
+        if (allowed !== true) return { limited: true };
     }
 
     const response = await fetch(geminiUrl(env('GEMINI_API_KEY')), {

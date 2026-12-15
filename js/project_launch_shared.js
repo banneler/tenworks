@@ -189,13 +189,13 @@ export async function openSharedProjectLaunchModal({
             showToast('That deal already has a project.', 'error');
             return false;
         }
+        const dealId = dealSelect.value;
         const deal = sortedDeals.find((row) => String(row.id) === String(dealId));
-        const description = String(deal?.notes || deal?.description || '').trim();
+        const dealNotes = String(deal?.notes || '').trim();
         const projectName = selectedOpt?.dataset?.name || 'Unnamed';
         const dealValue = Number(selectedOpt?.dataset?.amt || 0);
         const startDate = document.getElementById('master-start-date')?.value || initialStartDate;
         const endDate = document.getElementById('master-end-date')?.value || initialStartDate;
-        const dealId = dealSelect.value;
         const proposalRow = proposalByDeal.get(String(dealId));
         const plan = summarizeProposalContent(proposalRow?.content_json);
         const projectValue = plan.total > 0 ? Math.round(plan.total * 100) / 100 : dealValue;
@@ -207,7 +207,6 @@ export async function openSharedProjectLaunchModal({
             end_date: endDate,
             project_value: projectValue,
             proposal_id: proposalRow?.id || null,
-            description: description || null,
             status: 'Pre-Production',
             client_summary: null,
             client_summary_updated_at: null
@@ -230,7 +229,7 @@ export async function openSharedProjectLaunchModal({
         const baseline = buildScopeBaseline({
             projectId,
             proposalContent: proposalRow?.content_json,
-            description,
+            dealNotes,
             userId: authData?.user?.id || null,
         });
         if (baseline) {

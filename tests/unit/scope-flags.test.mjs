@@ -14,6 +14,7 @@ import {
 } from '../../js/scope-flags.js';
 
 const migration = readFileSync(new URL('../../supabase/migrations/20261216020000_scope_baselines_and_flags.sql', import.meta.url), 'utf8');
+const launch = readFileSync(new URL('../../js/project_launch_shared.js', import.meta.url), 'utf8');
 
 describe('scope scan json', () => {
     it('accepts a strict scan and rejects a bad verdict or confidence', () => {
@@ -101,7 +102,10 @@ describe('note scan memory', () => {
         assert.notEqual(first, changed);
         assert.equal(noteNeedsRescan(null, first), true);
         assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'ok' }, same), false);
+        assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'ok' }, same, { hasBaseline: true }), false);
         assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'invalid_json' }, same), false);
+        assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'skipped_no_baseline' }, same), false);
+        assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'skipped_no_baseline' }, same, { hasBaseline: true }), true);
         assert.equal(noteNeedsRescan({ content_hash: first, outcome: 'skipped_no_baseline' }, changed), true);
     });
 
@@ -132,7 +136,14 @@ describe('scope baseline capture', () => {
         const fromDescription = buildScopeBaseline({ projectId: 3, description: '  Canopy only  ' });
         assert.equal(fromDescription.source, 'description');
         assert.equal(fromDescription.scope_text, 'Canopy only');
+        const fromDeal = buildScopeBaseline({ projectId: 3, dealNotes: 'Job notes from the deal' });
+        assert.equal(fromDeal.source, 'deal_notes');
+        assert.equal(fromDeal.scope_text, 'Job notes from the deal');
+        assert.equal(buildScopeBaseline({ projectId: 3, proposalContent: { scope_finishes: { narrative: 'Stair' } }, dealNotes: 'Job notes' }).source, 'proposal');
         assert.equal(buildScopeBaseline({ projectId: 3 }), null);
+        assert.doesNotMatch(launch, /deal\?\.description/);
+        assert.doesNotMatch(launch, /description:\s*description/);
+        assert.match(launch, /dealNotes/);
     });
 });
 
@@ -163,7 +174,14 @@ describe('scope migration', () => {
         assert.match(migration, /set search_path = public/);
         assert.match(migration, /if flag\.change_order_id is not null then/);
         assert.match(migration, /'draft'/);
+        assert.match(migration, /source in \('proposal', 'description', 'deal_notes', 'manual'\)/);
+        assert.match(migration, /Every signed-in user is a team member/);
         assert.match(migration, /grant execute on function public\.draft_scope_change_order\(uuid\) to authenticated/);
+        assert.match(migration, /create or replace function public\.claim_scope_scan_attempt/);
+        assert.match(migration, /pg_advisory_xact_lock/);
+        assert.match(migration, /revoke all on function public\.claim_scope_scan_attempt\(uuid\) from public, anon/);
+        assert.match(migration, /grant execute on function public\.claim_scope_scan_attempt\(uuid\) to service_role/);
+        assert.doesNotMatch(migration, /grant execute on function public\.claim_scope_scan_attempt\(uuid\) to anon/);
         assert.doesNotMatch(migration, /pg_cron|pg_net/);
     });
 });

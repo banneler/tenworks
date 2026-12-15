@@ -25,7 +25,7 @@ export function scopeTextsFromProposal(content) {
     };
 }
 
-export function buildScopeBaseline({ projectId, proposalContent, description, userId }) {
+export function buildScopeBaseline({ projectId, proposalContent, description, dealNotes, userId }) {
     const fromProposal = scopeTextsFromProposal(proposalContent);
     const hasProposal = [fromProposal.scope_text, fromProposal.exclusions_text, fromProposal.deliverables_text]
         .some((text) => text.trim());
@@ -34,6 +34,18 @@ export function buildScopeBaseline({ projectId, proposalContent, description, us
             project_id: projectId,
             source: 'proposal',
             ...fromProposal,
+            captured_by: userId || null,
+            locked: false,
+        };
+    }
+    const dealText = lines(dealNotes);
+    if (dealText) {
+        return {
+            project_id: projectId,
+            source: 'deal_notes',
+            scope_text: dealText,
+            exclusions_text: '',
+            deliverables_text: '',
             captured_by: userId || null,
             locked: false,
         };
@@ -112,9 +124,10 @@ export function rateLimitAllows(attemptCount, limit = 20) {
     return Number(attemptCount) < limit;
 }
 
-export function noteNeedsRescan(previous, contentHash) {
+export function noteNeedsRescan(previous, contentHash, { hasBaseline = false } = {}) {
     if (!previous) return true;
-    return previous.content_hash !== contentHash;
+    if (previous.content_hash !== contentHash) return true;
+    return previous.outcome === 'skipped_no_baseline' && hasBaseline === true;
 }
 
 export function scopeScanPrompt(note, baseline) {
