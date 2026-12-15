@@ -54,6 +54,34 @@ describe('project date changes', () => {
     });
 });
 
+describe('change order row lock', () => {
+    const sql = readFileSync(new URL('../../supabase/migrations/20261215235500_change_order_row_lock.sql', import.meta.url), 'utf8');
+
+    it('keeps identity and signature columns immutable for a non-admin', () => {
+        assert.match(sql, /new\.co_number is distinct from old\.co_number/);
+        assert.match(sql, /new\.project_id is distinct from old\.project_id/);
+        assert.match(sql, /new\.approved_by is distinct from old\.approved_by/);
+        assert.match(sql, /new\.approved_at is distinct from old\.approved_at/);
+        assert.match(sql, /new\.client_signed_name is distinct from old\.client_signed_name/);
+        assert.match(sql, /new\.client_signed_at is distinct from old\.client_signed_at/);
+        assert.match(sql, /Only an admin can change change-order identity or approval fields/);
+        assert.match(sql, /Client signature fields can only be set from the customer portal/);
+        assert.match(sql, /portal_sign is not true/);
+    });
+
+    it('locks the whole approved row and still allows the portal signature', () => {
+        assert.match(sql, /old\.status in \('approved', 'sent_to_client', 'client_approved', 'client_rejected'\)/);
+        assert.match(sql, /to_jsonb\(new\) - 'updated_at'/);
+        assert.match(sql, /to_jsonb\(old\) - 'updated_at'/);
+        assert.match(sql, /new_row - 'status' - 'client_signed_name' - 'client_signed_at'/);
+        assert.match(sql, /old\.status = 'sent_to_client'/);
+        assert.match(sql, /new\.status in \('client_approved', 'client_rejected'\)/);
+        assert.match(sql, /Only an admin can change an approved change order/);
+        assert.match(sql, /Client sign-off is only accepted from the customer portal/);
+        assert.match(sql, /current_setting\('tenworks\.portal_sign', true\) is distinct from '1'/);
+    });
+});
+
 describe('change order lock hardening', () => {
     const sql = readFileSync(new URL('../../supabase/migrations/20261215234500_change_order_lock_hardening.sql', import.meta.url), 'utf8');
 
