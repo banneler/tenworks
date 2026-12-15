@@ -6962,6 +6962,13 @@ div.briefing-pre {
 }
 
 /* AI Daily Briefing card: placeholder vs container */
+#dashboard .ai-briefing-card .ai-briefing-card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 0.5rem 1rem;
+}
+
 .ai-briefing-card-body #ai-briefing-placeholder {
     color: var(--text-medium);
     font-size: 0.875rem;
@@ -7210,8 +7217,9 @@ div.briefing-pre {
 .task-item {
     display: flex;
     flex-direction: row;
-    align-items: center;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.35rem 0.75rem;
     border-bottom: 1px solid var(--card-border);
     padding: 0.5rem 0;
 }
@@ -7222,6 +7230,7 @@ div.briefing-pre {
 
 .task-item .task-due {
     flex-shrink: 0;
+    white-space: nowrap;
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--text-medium);
@@ -7236,7 +7245,8 @@ div.briefing-pre {
     flex-direction: column;
     gap: 0.25rem;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 100%;
+    order: 2;
 }
 
 .task-item .task-linked {
@@ -7249,6 +7259,7 @@ div.briefing-pre {
     font-size: 0.875rem;
     line-height: 1.35;
     color: var(--text-light);
+    overflow-wrap: break-word;
 }
 
 .task-item .task-actions {
@@ -7256,6 +7267,8 @@ div.briefing-pre {
     flex-shrink: 0;
     align-items: center;
     gap: 0.5rem;
+    margin-left: auto;
+    order: 1;
 }
 
 /* Dashboard task and sequence action icon buttons: no wrapper, icons only, bigger icons */
@@ -11608,4 +11621,51 @@ tr.deep-link-highlight > td { background: rgba(212,175,106,0.10) !important; }
     .cc-month-calendar-body { flex-direction: column; overflow: auto; }
     .cc-month-grid-wrap { border-right: 0; border-bottom: 1px solid var(--border-color); }
     .cc-month-day-panel { width: 100%; }
+}
+
+/* Stacked Command Center (through 1280px, including iPad landscape): the
+   briefing and Tasks row must keep a real height instead of collapsing to
+   the header. Later than the card's min-height: 0 so it wins. */
+@media (max-width: 1280px) {
+    #dashboard .dashboard-sections-grid {
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+        align-items: stretch;
+        min-height: 0;
+    }
+    #dashboard .dashboard-column-left,
+    #dashboard .dashboard-column-right {
+        display: flex;
+        flex-direction: column;
+        flex: 0 0 auto;
+        height: auto;
+        min-height: 0;
+        overflow: visible;
+    }
+    #dashboard .dashboard-left-top-row {
+        display: flex;
+        flex-direction: column;
+        flex: 0 0 auto;
+        height: auto;
+        overflow: visible;
+        min-height: min-content;
+    }
+    #dashboard .dashboard-column-left > .section-card,
+    #dashboard .dashboard-column-right > .section-card,
+    #dashboard .ai-briefing-card,
+    #dashboard .my-tasks-card {
+        flex: 0 0 auto;
+        height: auto;
+        min-height: 8rem;
+        overflow: visible;
+    }
+    #dashboard .ai-briefing-card .ai-briefing-card-body,
+    #dashboard .my-tasks-body,
+    #dashboard .my-tasks-list {
+        flex: 0 0 auto;
+        height: auto;
+        min-height: 0;
+        overflow: visible;
+    }
 }
