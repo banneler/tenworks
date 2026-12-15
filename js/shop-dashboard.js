@@ -25,6 +25,26 @@ let state = {
     trades: []
 };
 
+function isFinishedStatus(status) {
+    const value = String(status || '').trim().toLowerCase();
+    return value === 'complete' || value === 'completed';
+}
+
+function isZzCrew(name) {
+    return String(name || '').startsWith('ZZ ');
+}
+
+function isZzProject(name) {
+    return String(name || '').startsWith('ZZ');
+}
+
+function assignmentHours(assignment) {
+    const explicit = Number(assignment?.hours);
+    if (Number.isFinite(explicit) && explicit > 0) return explicit;
+    const est = Number(assignment?.project_tasks?.estimated_hours);
+    return Math.min(Number.isFinite(est) && est > 0 ? est : 8, 8);
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
     try {
     await loadSVGs();
@@ -64,10 +84,10 @@ async function fetchData() {
         supabase.from('shop_trades').select('*')
     ]);
 
-    state.projects = projRes.data || [];
-    state.tasks = taskRes.data || [];
+    state.projects = (projRes.data || []).filter(project => !isFinishedStatus(project.status) && !isZzProject(project.name));
+    state.tasks = (taskRes.data || []).filter(task => !isFinishedStatus(task.status) && !isZzProject(task.projects?.name));
     state.assignments = assignRes.data || [];
-    state.talent = talentRes.data || [];
+    state.talent = (talentRes.data || []).filter(person => !isZzCrew(person.name));
     state.trades = tradeRes.data || [];
 
     renderMetrics();
@@ -87,13 +107,13 @@ function renderMetrics() {
     // estimated_hours (e.g. 80h for one person-day) and ignored assignment.hours, so the % was
     // wildly inflated. Now it matches shop.html / mobile: explicit hours, else the task estimate
     // capped at one 8h day, against each person's daily capacity (hours_per_week / 5).
+    const crewIds = new Set(state.talent.map(person => String(person.id)));
     const totalCapacity = state.talent.reduce((sum, t) => sum + ((Number(t.hours_per_week) || 40) / 5), 0);
     let assignedHours = 0;
     state.assignments.forEach(a => {
-        const explicit = Number(a.hours);
-        if (Number.isFinite(explicit) && explicit > 0) { assignedHours += explicit; return; }
-        const est = Number(a.project_tasks?.estimated_hours);
-        assignedHours += Math.min(Number.isFinite(est) && est > 0 ? est : 8, 8);
+        if (!crewIds.has(String(a.talent_id))) return;
+        if (isZzProject(a.project_tasks?.projects?.name)) return;
+        assignedHours += assignmentHours(a);
     });
     const loadPct = totalCapacity > 0 ? Math.round((assignedHours / totalCapacity) * 100) : 0;
     document.getElementById('metric-shop-load').textContent = `${loadPct}%`;
@@ -129,26 +149,68 @@ function renderGantt() {
         header.appendChild(col);
     }
 
-    // Projects
-    const visibleProjects = state.projects.slice(0, 8); 
-    let currentY = 0; 
-
-    visibleProjects.forEach((proj) => {
-        const pTasks = state.tasks.filter(t => t.project_id === proj.id && 
-            dayjs(t.end_date).isAfter(start) && 
-            dayjs(t.start_date).isBefore(start.add(daysToShow, 'day'))
+    const windowEnd = start.add(daysToShow, 'day');
+    const ranked = [...state.projects].sort((a, b) => {
+        if (!a.end_date && !b.end_date) return String(a.name).localeCompare(String(b.name));
+        if (!a.end_date) return 1;
+        if (!b.end_date) return -1;
+        return dayjs(a.end_date).diff(dayjs(b.end_date));
+    }).map(proj => {
+        const pTasks = state.tasks.filter(task => String(task.project_id) === String(proj.id) &&
+            dayjs(task.end_date).isAfter(start) &&
+            dayjs(task.start_date).isBefore(windowEnd)
         );
-
         const lanes = packTasks(pTasks);
-        const laneCount = Math.max(1, lanes.length);
-        const rowHeight = 60 + ((laneCount - 1) * 35); 
+        return { proj, pTasks, laneCount: Math.max(1, lanes.length) };
+    });
 
-        // Sidebar
+    const available = ganttAvailableHeight(body);
+    if (available < 80) {
+        if (!renderGantt.waiting) {
+            renderGantt.waiting = true;
+            requestAnimationFrame(() => { renderGantt.waiting = false; renderGantt(); });
+        }
+        return;
+    }
+
+    const naturalBar = 22;
+    const naturalGap = 4;
+    const naturalPad = 6;
+    const naturalRow = (lanes) => naturalPad * 2 + lanes * naturalBar + Math.max(0, lanes - 1) * naturalGap;
+    const minRow = 26;
+    let visibleProjects = ranked.slice();
+    const minTotal = (list) => list.reduce((sum, item) => sum + Math.max(minRow, item.laneCount * 14), 0);
+    while (visibleProjects.length > 1 && minTotal(visibleProjects) > available) {
+        const last = visibleProjects[visibleProjects.length - 1];
+        const huttonAtEnd = String(last.proj.name) === 'Hutton Headquarters' && visibleProjects.length > 1;
+        if (huttonAtEnd) visibleProjects.splice(visibleProjects.length - 2, 1);
+        else visibleProjects.pop();
+    }
+    const naturalTotal = visibleProjects.reduce((sum, item) => sum + naturalRow(item.laneCount), 0);
+    const scale = naturalTotal > available ? available / naturalTotal : 1;
+
+    const rowHeights = visibleProjects.map(item => Math.max(minRow, Math.floor(naturalRow(item.laneCount) * scale)));
+    let slack = available - rowHeights.reduce((sum, height) => sum + height, 0);
+    for (let i = rowHeights.length - 1; i >= 0 && slack < 0; i--) {
+        const cut = Math.min(rowHeights[i] - minRow, -slack);
+        rowHeights[i] -= cut;
+        slack += cut;
+    }
+
+    let currentY = 0;
+    visibleProjects.forEach((item, index) => {
+        const { proj, pTasks, laneCount } = item;
+        const rowHeight = rowHeights[index];
+        const pad = Math.max(3, Math.round(naturalPad * scale));
+        const gap = Math.max(2, Math.round(naturalGap * scale));
+        const barHeight = Math.max(10, Math.floor((rowHeight - pad * 2 - gap * (laneCount - 1)) / laneCount));
+
         const sbRow = document.createElement('div');
         sbRow.className = 'tv-row';
         sbRow.style.height = `${rowHeight}px`;
-        let statusColor = proj.status === 'In Progress' ? 'var(--primary-blue)' : '#888';
-        sbRow.innerHTML = `<div class="tv-row-header">${proj.name}</div><div class="tv-row-sub" style="color:${statusColor}">${proj.status}</div>`;
+        const statusColor = proj.status === 'In Progress' ? 'var(--primary-blue)' : '#888';
+        const nameSize = rowHeight < 40 ? '0.85rem' : '1.1rem';
+        sbRow.innerHTML = `<div class="tv-row-header" style="font-size:${nameSize}">${proj.name}</div><div class="tv-row-sub" style="color:${statusColor}">${proj.status}</div>`;
         sidebar.appendChild(sbRow);
 
         // Timeline Row
@@ -182,15 +244,15 @@ function renderGantt() {
             bar.className = 'gantt-task-bar'; 
             bar.style.position = 'absolute';
             
-            const barHeight = 28;
-            const topOffset = 15 + (task.laneIndex * 33); 
+            const topOffset = pad + (task.laneIndex * (barHeight + gap));
             bar.style.top = `${topOffset}px`;
             bar.style.left = `${Math.max(0, diff * dayWidth)}px`;
             bar.style.width = `${Math.max(10, (dur * dayWidth) - 10)}px`;
             bar.style.height = `${barHeight}px`;
             bar.style.backgroundColor = TRADE_COLORS[task.trade_id] || '#555';
             bar.style.zIndex = 5;
-            bar.style.fontSize = '0.75rem';
+            bar.style.fontSize = barHeight < 16 ? '0.62rem' : '0.75rem';
+            bar.style.padding = '0 4px';
 
             const percent = task.estimated_hours ? (task.actual_hours / task.estimated_hours) : 0;
             const burnColor = percent > 1 ? '#ff4444' : 'rgba(255,255,255,0.8)';
@@ -227,7 +289,7 @@ function packTasks(tasks) {
     sorted.forEach(task => {
         let placed = false;
         for(let i=0; i<lanes.length; i++) {
-            if (dayjs(lanes[i]).isBefore(dayjs(task.start_date))) {
+            if (!dayjs(lanes[i]).isAfter(dayjs(task.start_date), 'day')) {
                 task.laneIndex = i;
                 lanes[i] = task.end_date;
                 placed = true;
@@ -258,7 +320,7 @@ function renderMatrix() {
     // 2. Render Rows
     list.innerHTML = '';
     state.talent.forEach(person => {
-        const assignments = state.assignments.filter(a => a.talent_id === person.id);
+        const assignments = state.assignments.filter(a => String(a.talent_id) === String(person.id));
         const row = document.createElement('div');
         row.className = 'matrix-row';
         
@@ -269,17 +331,22 @@ function renderMatrix() {
                 </div>
         `;
 
-        if (assignments.length > 0) {
-            let currentHour = 6; // Start at 6am
-            
-            assignments.forEach(a => {
+        const todaysWork = assignments.filter(a => !isZzProject(a.project_tasks?.projects?.name));
+        if (todaysWork.length > 0) {
+            const shiftStart = 6;
+            const shiftHours = 12;
+            const shiftEnd = shiftStart + shiftHours;
+            let currentHour = 7;
+
+            todaysWork.forEach(a => {
+                if (currentHour >= shiftEnd) return;
                 const t = a.project_tasks;
-                const taskHours = t.estimated_hours || 2; // Default if missing
+                let taskHours = Math.min(assignmentHours(a), 12, shiftEnd - currentHour);
+                if (taskHours <= 0) return;
                 const tradeColor = TRADE_COLORS[t.trade_id] || '#555';
-                
-                // Calculate Positioning (12 hour shift = 100%)
-                const widthPct = (taskHours / 12) * 100;
-                const leftPct = ((currentHour - 6) / 12) * 100;
+
+                const widthPct = (taskHours / shiftHours) * 100;
+                const leftPct = ((currentHour - shiftStart) / shiftHours) * 100;
                 
                 // DYNAMIC TEXT & FONT
                 let displayText = `${t.projects?.name} - ${t.name}`;
@@ -323,10 +390,13 @@ function renderMatrix() {
 function renderHotList() {
     const container = document.getElementById('hot-list-content');
     if(!container) return;
-    const today = dayjs();
+    const today = dayjs().startOf('day');
+    const oldest = today.subtract(30, 'day');
     const hotTasks = state.tasks.filter(t => {
+        if (isFinishedStatus(t.status) || isZzProject(t.projects?.name)) return false;
         const end = dayjs(t.end_date);
-        return (end.isBefore(today, 'day') || end.isSame(today, 'day'));
+        if (!end.isValid()) return false;
+        return !end.isBefore(oldest, 'day') && !end.isAfter(today, 'day');
     }).sort((a,b) => dayjs(a.end_date).diff(dayjs(b.end_date)));
 
     if(hotTasks.length === 0) {
@@ -340,6 +410,19 @@ function renderHotList() {
         container.innerHTML = `<marquee scrollamount="5">${items}</marquee>`;
     }
 }
+
+function ganttAvailableHeight(body) {
+    if (body.clientHeight > 80) return body.clientHeight;
+    const wrapper = body.closest('.tv-gantt-wrapper');
+    const title = wrapper?.querySelector('.section-title');
+    const header = document.getElementById('gantt-header');
+    return Math.max(0, (wrapper?.clientHeight || 0) - (title?.offsetHeight || 0) - (header?.offsetHeight || 40));
+}
+
+window.addEventListener('resize', () => {
+    clearTimeout(window.__shopTvResize);
+    window.__shopTvResize = setTimeout(() => renderGantt(), 150);
+});
 
 function startAutoScroll() {
     const scroller = document.getElementById('tv-matrix-scroller');
