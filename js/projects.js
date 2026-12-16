@@ -24,6 +24,7 @@ import {
     scheduleImpactDays,
     validHttpsUrl,
 } from './change-orders.js';
+import { approvedHoursForTask } from './time-entries.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -210,7 +211,7 @@ async function loadProjectDetails(projectId) {
         state.linkedProposal = prop || null;
     }
 
-    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes, crewRes, adminRes, opsRes, baselineRes, flagRes] = await Promise.all([
+    const [tasksRes, contactsRes, notesRes, filesRes, bomRes, changeOrdersRes, crewRes, adminRes, opsRes, baselineRes, flagRes, timeEntriesRes] = await Promise.all([
         supabase.from('project_tasks').select('*').eq('project_id', projectId).order('start_date'),
         supabase.from('project_contacts').select('role, contacts(id, first_name, last_name, email, phone)').eq('project_id', projectId),
         supabase.from('project_notes').select('*').eq('project_id', projectId).order('created_at', { ascending: false }),
@@ -222,9 +223,11 @@ async function loadProjectDetails(projectId) {
         supabase.rpc('is_ops'),
         supabase.from('project_scope_baselines').select('*').eq('project_id', projectId).maybeSingle(),
         supabase.from('scope_flags').select('*').eq('project_id', projectId).eq('source_type', 'note'),
+        supabase.from('time_entries').select('task_id, hours, status').eq('project_id', projectId).eq('status', 'approved'),
     ]);
 
     state.tasks = tasksRes.data || [];
+    state.timeEntries = timeEntriesRes?.error ? [] : (timeEntriesRes?.data || []);
     state.taskAssignments = [];
     state.shopTalent = [];
     const taskIds = state.tasks.map(t => t.id).filter(id => id != null);
@@ -472,8 +475,9 @@ function renderTaskList() {
     state.tasks.forEach(t => {
         const tr = document.createElement('tr');
         const actualVal = t.actual_hours != null && t.actual_hours !== '' ? Number(t.actual_hours) : 0;
+        const approvedLedger = approvedHoursForTask(state.timeEntries, t.id);
         tr.innerHTML = `
-            <td class="project-task-name">${escHtml(t.name)}${assigneeNamesForTask(t).length ? `<span class="project-task-assignee">${escHtml(assigneeNamesForTask(t).join(', '))}</span>` : ''}</td>
+            <td class="project-task-name">${escHtml(t.name)}${assigneeNamesForTask(t).length ? `<span class="project-task-assignee">${escHtml(assigneeNamesForTask(t).join(', '))}</span>` : ''}${approvedLedger ? `<span class="project-task-assignee">Approved time ${approvedLedger}h</span>` : ''}</td>
             <td>${t.estimated_hours ?? '-'}</td>
             <td>
                 <div style="display: flex; align-items: center; gap: 5px;">

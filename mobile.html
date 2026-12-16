@@ -34,6 +34,9 @@
     <style>
         /* Ensure hidden class actually hides things */
         .hidden { display: none !important; }
+        #time-entry-bar { margin: 0 0 12px; }
+        .mobile-time-total { font-weight: 700; margin-bottom: 6px; }
+        .mobile-time-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 0.85rem; margin-bottom: 6px; }
         
         .mobile-loader {
             display: flex;
@@ -67,6 +70,7 @@
 
     <!-- Main Content -->
     <main id="mobile-main" class="mobile-main" style="position: relative;">
+        <div id="time-entry-bar"></div>
         <!-- We removed the hardcoded loader div here to prevent it from getting stuck -->
         
         <!-- Laborer View -->

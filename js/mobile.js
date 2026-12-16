@@ -1,6 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, hideGlobalLoader } from './shared_constants.js';
 import { groupLeaderTaskCards } from './mobile-tasks.js';
 import { crewMobileRole, latestRequestForAssignment, needsMoreTime, requestStatusLabel, TIME_REASON_CATEGORIES, validateTimeRequest } from './time-extension.js';
+import { canEditEntry, hoursForNeedMoreTime, runningTimer, todayTotal, validateManualHours } from './time-entries.js';
 import { ensurePushSubscription, notifyTimeRequest } from './push-client.js';
 
 console.log("Mobile JS starting...");
@@ -20,6 +21,7 @@ let state = {
     availability: [],
     bom: [],
     timeRequests: [],
+    timeEntries: [],
     accessToken: ''
 };
 
@@ -173,6 +175,8 @@ async function loadData() {
         if (bomRes?.error) console.error('BOM Error:', bomRes.error);
         const requestRes = await supabase.from('time_extension_requests').select('*').order('created_at', { ascending: false }).limit(100);
         state.timeRequests = requestRes.error ? [] : (requestRes.data || []);
+        const entryRes = await supabase.from('time_entries').select('*').order('work_date', { ascending: false }).limit(200);
+        state.timeEntries = entryRes.error ? [] : (entryRes.data || []);
         
         console.log(`Loaded ${state.assignments.length} assignments, ${state.tasks.length} tasks, ${state.projects.length} projects`);
 
@@ -300,8 +304,17 @@ function requestStatusHtml(assignmentId) {
     return `<div class="mobile-request-status">${escHtml(requestStatusLabel(request))}${cancel}</div>`;
 }
 
+function loggedForAssignment(assignment, task) {
+    return (state.timeEntries || []).filter((entry) => (
+        idsMatch(entry.task_id, task?.id) && idsMatch(entry.talent_id, assignment?.talent_id)
+    ));
+}
+
 function needMoreTimeButton(assignment, task) {
-    const hot = needsMoreTime(task?.actual_hours, getAssignmentBookedHours(assignment));
+    const hot = needsMoreTime(
+        hoursForNeedMoreTime(task?.actual_hours, loggedForAssignment(assignment, task)),
+        getAssignmentBookedHours(assignment)
+    );
     return `<button class="mobile-btn mobile-btn-secondary mobile-btn-need-time${hot ? ' is-hot' : ''}" onclick="window.openNeedMoreTime(${JSON.stringify(assignment.id)})">Need more time</button>`;
 }
 
@@ -317,7 +330,38 @@ function renderLeaderPending() {
 }
 
 // --- LABORER VIEW ---
+function renderTimeBar() {
+    const bar = document.getElementById('time-entry-bar');
+    if (!bar || !state.talentRecord) {
+        if (bar) bar.innerHTML = '';
+        return;
+    }
+    const today = dayjs().format('YYYY-MM-DD');
+    const ownEntries = (state.timeEntries || []).filter((entry) => idsMatch(entry.talent_id, state.talentRecord.id));
+    const total = todayTotal(ownEntries, today, new Date());
+    const timer = runningTimer(state.timeEntries, state.talentRecord.id);
+    const timerTask = timer ? state.tasks.find((task) => idsMatch(task.id, timer.task_id)) : null;
+    const mine = (state.timeEntries || []).filter((entry) => (
+        idsMatch(entry.talent_id, state.talentRecord.id)
+        && String(entry.work_date).slice(0, 10) === today
+        && entry.status !== 'rejected'
+    ));
+    const rows = mine.map((entry) => {
+        const task = state.tasks.find((item) => idsMatch(item.id, entry.task_id));
+        const live = entry.start_at && !entry.end_at;
+        const label = live ? 'Running' : `${entry.hours || 0}h · ${entry.status}`;
+        const edit = !live && canEditEntry(entry, { actorTalentId: state.talentRecord.id })
+            ? `<button type="button" class="mobile-btn mobile-btn-secondary" onclick="window.openLogTimeModal(${entry.task_id}, ${JSON.stringify(entry.id)})">Edit</button>`
+            : '';
+        return `<div class="mobile-time-row"><span>${escHtml(task?.name || 'Task')} · ${escHtml(label)}</span>${edit}</div>`;
+    }).join('');
+    bar.innerHTML = `
+        <div class="mobile-time-total">Today ${total}h${timerTask ? ` · ${escHtml(timerTask.name)}` : ''}</div>
+        ${rows}`;
+}
+
 function renderLaborerView() {
+    renderTimeBar();
     const list = document.getElementById('laborer-tasks-list');
     if (!state.talentRecord) {
         list.innerHTML = '<p style="color:var(--text-dim);">This login is not linked to a crew member. Ask an admin to link it on the Talent page.</p>';
@@ -349,7 +393,8 @@ function renderLaborerView() {
                 </div>
                 ${requestStatusHtml(a.id)}
                 <div class="mobile-card-actions">
-                    <button class="mobile-btn mobile-btn-secondary" onclick="window.openLogTimeModal(${task.id})">Log Time</button>
+                    ${timerButton(task)}
+                    <button class="mobile-btn mobile-btn-secondary" onclick="window.openLogTimeModal(${task.id})">Add hours</button>
                     ${needMoreTimeButton(a, task)}
                     ${task.status === 'Pending' ? `<button class="mobile-btn mobile-btn-primary" onclick="window.updateTaskStatus(${task.id}, 'In Progress')">Start</button>` : ''}
                     ${task.status === 'In Progress' ? `<button class="mobile-btn mobile-btn-success" onclick="window.updateTaskStatus(${task.id}, 'Completed')">Complete</button>` : ''}
@@ -361,7 +406,17 @@ function renderLaborerView() {
 }
 
 // --- LEADER VIEW ---
+function timerButton(task) {
+    if (!state.talentRecord) return '';
+    const timer = runningTimer(state.timeEntries, state.talentRecord.id);
+    if (timer && idsMatch(timer.task_id, task.id)) {
+        return `<button class="mobile-btn mobile-btn-primary" onclick="window.stopTaskTimer(${JSON.stringify(timer.id)})">Stop</button>`;
+    }
+    return `<button class="mobile-btn mobile-btn-secondary" onclick="window.startTaskTimer(${task.id})">Start timer</button>`;
+}
+
 function renderLeaderView() {
+    renderTimeBar();
     renderLeaderDashboard();
     
     const tasksList = document.getElementById('leader-tasks-list');
@@ -397,6 +452,8 @@ function renderLeaderView() {
                     <div class="mobile-card-subtitle">${project ? escHtml(project.name) : 'Unknown'}</div>
                     <div class="mobile-task-people">${peopleHtml}</div>
                     <div class="mobile-card-actions">
+                        ${state.talentRecord ? timerButton(task) : ''}
+                        ${state.talentRecord ? `<button class="mobile-btn mobile-btn-secondary" onclick="window.openLogTimeModal(${task.id})">Add hours</button>` : ''}
                         ${buttonAssignment ? needMoreTimeButton(buttonAssignment, task) : ''}
                         <button class="mobile-btn mobile-btn-primary" onclick="window.openLeaderUpdateModal(${task.id})">Update</button>
                     </div>
@@ -525,43 +582,92 @@ function renderLeaderDashboard() {
 }
 
 // --- ACTIONS ---
-window.openLogTimeModal = (taskId) => {
-    const task = state.tasks.find(t => t.id === taskId);
+window.startTaskTimer = async (taskId) => {
+    if (!state.talentRecord) return;
+    const existing = runningTimer(state.timeEntries, state.talentRecord.id);
+    if (existing) {
+        alert('Stop the timer that is already running.');
+        return;
+    }
+    const task = state.tasks.find((item) => idsMatch(item.id, taskId));
     if (!task) return;
+    const { error } = await supabase.from('time_entries').insert({
+        talent_id: state.talentRecord.id,
+        task_id: task.id,
+        project_id: task.project_id,
+        work_date: dayjs().format('YYYY-MM-DD'),
+        start_at: new Date().toISOString(),
+        status: 'open',
+    });
+    if (error) alert(error.message);
+    else await loadData();
+};
 
+window.stopTaskTimer = async (entryId) => {
+    const { error } = await supabase.from('time_entries').update({
+        end_at: new Date().toISOString(),
+        status: 'submitted',
+    }).eq('id', entryId);
+    if (error) alert(error.message);
+    else await loadData();
+};
+
+window.openLogTimeModal = (taskId, entryId) => {
+    const task = state.tasks.find(t => idsMatch(t.id, taskId));
+    if (!task || !state.talentRecord) return;
+    const existing = entryId ? (state.timeEntries || []).find((entry) => String(entry.id) === String(entryId)) : null;
     const modal = document.getElementById('mobile-modal-backdrop');
-    document.getElementById('mobile-modal-title').textContent = 'Log Time';
+    document.getElementById('mobile-modal-title').textContent = existing ? 'Edit hours' : 'Add hours';
     document.getElementById('mobile-modal-body').innerHTML = `
-        <p style="margin-bottom:10px; font-size:0.9rem; color:var(--text-dim);">Task: ${task.name}</p>
-        <p style="margin-bottom:10px; font-size:0.8rem; color:var(--text-bright);">Currently Logged: ${task.actual_hours || 0} hrs</p>
-        <label style="display:block; margin-bottom:5px;">Hours to Add</label>
-        <input type="number" id="mobile-add-hours" class="mobile-input" step="0.25" min="0" value="0" placeholder="e.g. 2.5">
+        <p style="margin-bottom:10px; font-size:0.9rem; color:var(--text-dim);">Task: ${escHtml(task.name)}</p>
+        <label style="display:block; margin-bottom:5px;">Hours</label>
+        <input type="number" id="mobile-add-hours" class="mobile-input" step="0.25" min="0.25" max="24" value="${existing?.hours || ''}" placeholder="e.g. 2.5">
+        <label style="display:block; margin:10px 0 5px;">Note</label>
+        <input type="text" id="mobile-time-note" class="mobile-input" value="${escHtml(existing?.notes || '')}" placeholder="Optional">
     `;
     
     document.getElementById('mobile-modal-actions').innerHTML = `
         <button class="mobile-btn mobile-btn-secondary" id="btn-cancel-modal">Cancel</button>
-        <button class="mobile-btn mobile-btn-primary" id="btn-save-modal">Log Hours</button>
+        <button class="mobile-btn mobile-btn-primary" id="btn-save-modal">Submit</button>
     `;
 
     modal.classList.remove('hidden');
 
     document.getElementById('btn-cancel-modal').onclick = () => modal.classList.add('hidden');
     document.getElementById('btn-save-modal').onclick = async () => {
-        const hoursToAdd = parseFloat(document.getElementById('mobile-add-hours').value) || 0;
-        if (hoursToAdd <= 0) {
-            alert("Please enter a valid number of hours to add.");
-            return;
-        }
-        
-        const newTotal = (task.actual_hours || 0) + hoursToAdd;
-
-        const { error } = await supabase.from('project_tasks').update({ actual_hours: newTotal }).eq('id', taskId);
-        if (error) {
-            alert('Error saving hours: ' + error.message);
+        const hours = document.getElementById('mobile-add-hours').value;
+        const problem = validateManualHours(hours);
+        if (problem) { alert(problem); return; }
+        const notes = document.getElementById('mobile-time-note').value.trim();
+        const workDate = existing?.work_date || dayjs().format('YYYY-MM-DD');
+        let error = null;
+        if (existing) {
+            ({ error } = await supabase.from('time_entries').update({
+                hours: Number(hours),
+                notes,
+                work_date: workDate,
+                start_at: null,
+                end_at: null,
+                status: 'submitted',
+            }).eq('id', existing.id));
         } else {
-            modal.classList.add('hidden');
-            await loadData(); // refresh
+            const inserted = await supabase.from('time_entries').insert({
+                talent_id: state.talentRecord.id,
+                task_id: task.id,
+                project_id: task.project_id,
+                work_date: workDate,
+                hours: Number(hours),
+                notes,
+                status: 'open',
+            }).select('id').single();
+            error = inserted.error;
+            if (!error) {
+                const submitted = await supabase.from('time_entries').update({ status: 'submitted' }).eq('id', inserted.data.id);
+                error = submitted.error;
+            }
         }
+        if (error) alert(error.message);
+        else { modal.classList.add('hidden'); await loadData(); }
     };
 };
 
@@ -643,6 +749,8 @@ window.openLeaderUpdateModal = (taskId) => {
     document.getElementById('btn-save-modal').onclick = async () => {
         const status = document.getElementById('mobile-update-status').value;
         const hoursToAdd = parseFloat(document.getElementById('mobile-update-hours').value) || 0;
+        // TODO: this still adds straight onto actual_hours. It is not a time entry.
+        // Do not use it for hours that will also be approved from the time ledger.
         const newTotal = (task.actual_hours || 0) + hoursToAdd;
         
         const { error } = await supabase.from('project_tasks').update({ status, actual_hours: newTotal }).eq('id', taskId);
