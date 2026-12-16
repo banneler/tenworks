@@ -24,7 +24,7 @@ import {
     scheduleImpactDays,
     validHttpsUrl,
 } from './change-orders.js';
-import { approvedHoursForTask } from './time-entries.js';
+import { approvedHoursForTask, blockDirectHours } from './time-entries.js';
 
 const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const dayjs = window.dayjs;
@@ -506,6 +506,8 @@ function renderTaskList() {
             const projectId = statusSelect?.dataset.projectId;
 
             const task = state.tasks.find(t => t.id == taskId);
+            const blocked = blockDirectHours(hoursToAdd, (state.timeEntries || []).filter((entry) => String(entry.task_id) === String(taskId) && entry.status === 'approved').length);
+            if (blocked) { showToast(blocked, 'error'); return; }
             const newTotalHours = (task.actual_hours || 0) + hoursToAdd;
 
             const { error } = await supabase.from('project_tasks').update({ actual_hours: newTotalHours, status: newStatus }).eq('id', taskId);

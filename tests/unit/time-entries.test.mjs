@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
     applyApprovedHours,
+    blockDirectHours,
     approvalGroups,
     approvedHoursForTask,
     canApproveEntry,
@@ -31,6 +32,12 @@ describe('time entry hours', () => {
         assert.match(validateManualHours(0), /greater than zero/);
         assert.match(validateManualHours(25), /24/);
         assert.equal(validateManualHours(7.5), '');
+    });
+
+    it('blocks a direct hour add when approved time entries already exist', () => {
+        assert.equal(blockDirectHours(0, 2), '');
+        assert.equal(blockDirectHours(1.5, 0), '');
+        assert.match(blockDirectHours(2, 1), /approved time entries/);
     });
 
     it('adds approved hours onto the task without replacing what is already there', () => {
