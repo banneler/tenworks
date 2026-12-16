@@ -1,6 +1,7 @@
 {
   "outputDirectory": ".",
   "crons": [
-    { "path": "/api/shop-briefing", "schedule": "0 12 * * *" }
+    { "path": "/api/shop-briefing", "schedule": "0 12 * * *" },
+    { "path": "/api/qbo/sync", "schedule": "0 13 * * 1" }
   ]
 }

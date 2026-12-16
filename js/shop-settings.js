@@ -61,6 +61,122 @@ document.addEventListener("DOMContentLoaded", async () => {
         renderTrades();
         renderMachines();
         renderTemplates();
+        void renderQuickBooks();
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    async function qboFetch(path, options = {}) {
+        const res = await fetch(path, {
+            method: options.method || 'GET',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.accessToken}` },
+            body: options.body ? JSON.stringify(options.body) : undefined,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || data.message || 'QuickBooks request failed');
+        return data;
+    }
+
+    async function renderQuickBooks() {
+        const card = document.getElementById('qbo-card');
+        const panel = document.getElementById('qbo-panel');
+        if (!card || !panel || !state.isAdmin) return;
+        card.classList.remove('hidden');
+        let status;
+        try { status = await qboFetch('/api/qbo/status'); }
+        catch (error) {
+            panel.innerHTML = `<p>QuickBooks not connected</p><p class="settings-list-item-meta">${escapeHtml(error.message)}</p>`;
+            return;
+        }
+        if (!status.configured || !status.connected) {
+            const why = status.configured ? 'Connect the Ten Works Intuit company to sync approved time.' : 'Add the QuickBooks environment variables before connecting.';
+            panel.innerHTML = `<p><strong>QuickBooks not connected</strong></p><p class="settings-list-item-meta">${escapeHtml(why)}</p>${status.configured ? '<button type="button" id="qbo-connect" class="btn-primary">Connect</button>' : ''}`;
+            document.getElementById('qbo-connect')?.addEventListener('click', async () => {
+                try {
+                    const data = await qboFetch('/api/qbo/connect', { method: 'POST', body: {} });
+                    if (!data.url) { showToast(data.message || 'QuickBooks not connected', 'error'); return; }
+                    window.location.href = data.url;
+                } catch (error) { showToast(error.message, 'error'); }
+            });
+            return;
+        }
+        const settings = status.settings || {};
+        const workerChoices = settings.payroll_target === 'vendor' ? state.qboVendors : state.qboEmployees;
+        const jobChoices = settings.job_mapping === 'qbo_projects' ? state.qboProjects : (settings.job_mapping === 'customer_job' ? state.qboJobs : state.qboCustomers);
+        const people = (status.talent || []).map((person) => `<div class="settings-list-item"><div><div class="settings-list-item-title">${escapeHtml(person.name)}</div><div class="settings-list-item-meta">${person.qbo_id ? escapeHtml(person.qbo_name || person.qbo_id) : 'Not mapped'}</div></div><select data-qbo-person="${escapeHtml(person.id)}">${optionList(workerChoices, person.qbo_id)}</select></div>`).join('');
+        const jobs = (status.projects || []).map((project) => `<div class="settings-list-item"><div><div class="settings-list-item-title">${escapeHtml(project.name)}</div><div class="settings-list-item-meta">${project.qbo_id ? escapeHtml(project.qbo_name || project.qbo_id) : 'Not mapped'}</div></div><select data-qbo-project="${escapeHtml(project.id)}">${optionList(jobChoices, project.qbo_id)}</select></div>`).join('');
+        const last = status.last_run;
+        panel.innerHTML = `
+            <p>Connected${status.environment ? ` · ${escapeHtml(status.environment)}` : ''}${status.realm_id ? ` · ${escapeHtml(status.realm_id)}` : ''}</p>
+            <p class="settings-list-item-meta">${last ? `Last sync ${escapeHtml(last.finished_at || '')}: ${last.synced_count || 0} synced, ${last.skipped_count || 0} skipped, ${last.error_count || 0} errors.` : 'No sync yet. Unmapped approved time is skipped.'}</p>
+            <div class="settings-actions" style="margin:10px 0;">
+                <button type="button" id="qbo-sync" class="btn-primary">Sync now</button>
+                <button type="button" id="qbo-disconnect" class="btn-secondary">Disconnect</button>
+            </div>
+            <label>Payroll <select id="qbo-payroll"><option value="employee" ${settings.payroll_target === 'employee' ? 'selected' : ''}>Employee</option><option value="vendor" ${settings.payroll_target === 'vendor' ? 'selected' : ''}>Vendor</option></select></label>
+            <label>Billable <input id="qbo-billable" type="checkbox" ${settings.billable ? 'checked' : ''}></label>
+            <label>Job <select id="qbo-job"><option value="customer_only">Customer only</option><option value="customer_job">Customer job</option><option value="qbo_projects">QuickBooks project</option></select></label>
+            <button type="button" id="qbo-save-settings" class="btn-secondary">Save settings</button>
+            <h3>People</h3>${people || '<p class="settings-list-item-meta">No people to map.</p>'}
+            <h3>Projects</h3>${jobs || '<p class="settings-list-item-meta">No projects to map.</p>'}
+            <button type="button" id="qbo-save-maps" class="btn-primary">Save mapping</button>`;
+        const jobSelect = document.getElementById('qbo-job');
+        if (jobSelect) jobSelect.value = settings.job_mapping || 'customer_only';
+        document.getElementById('qbo-sync')?.addEventListener('click', async () => {
+            try { const data = await qboFetch('/api/qbo/sync', { method: 'POST', body: {} }); showToast(`Synced ${data.synced_count || 0}, skipped ${data.skipped_count || 0}.`); await renderQuickBooks(); }
+            catch (error) { showToast(error.message, 'error'); }
+        });
+        document.getElementById('qbo-disconnect')?.addEventListener('click', async () => {
+            try { await qboFetch('/api/qbo/disconnect', { method: 'POST', body: {} }); showToast('QuickBooks not connected'); await renderQuickBooks(); }
+            catch (error) { showToast(error.message, 'error'); }
+        });
+        document.getElementById('qbo-save-settings')?.addEventListener('click', async () => {
+            try {
+                await qboFetch('/api/qbo/settings', { method: 'POST', body: {
+                    payroll_target: document.getElementById('qbo-payroll').value,
+                    billable: document.getElementById('qbo-billable').checked,
+                    job_mapping: document.getElementById('qbo-job').value,
+                } });
+                showToast('QuickBooks settings saved.');
+                await loadQboLists();
+                await renderQuickBooks();
+            } catch (error) { showToast(error.message, 'error'); }
+        });
+        document.getElementById('qbo-save-maps')?.addEventListener('click', async () => {
+            const talent = [...panel.querySelectorAll('[data-qbo-person]')].map((select) => ({
+                id: select.dataset.qboPerson,
+                qbo_id: select.value,
+                qbo_name: select.selectedOptions[0]?.textContent || '',
+            }));
+            const projects = [...panel.querySelectorAll('[data-qbo-project]')].map((select) => ({
+                id: select.dataset.qboProject,
+                qbo_id: select.value,
+                qbo_name: select.selectedOptions[0]?.textContent || '',
+            }));
+            try { await qboFetch('/api/qbo/mappings', { method: 'POST', body: { talent, projects } }); showToast('Mapping saved. Unmapped time is skipped.'); await renderQuickBooks(); }
+            catch (error) { showToast(error.message, 'error'); }
+        });
+    }
+
+    function optionList(rows, selected) {
+        const options = ['<option value="">Not mapped</option>'].concat((rows || []).map((row) => `<option value="${escapeHtml(row.id)}" ${String(row.id) === String(selected) ? 'selected' : ''}>${escapeHtml(row.name)}</option>`));
+        return options.join('');
+    }
+
+    async function loadQboLists() {
+        state.qboEmployees = state.qboVendors = state.qboCustomers = state.qboJobs = state.qboProjects = [];
+        if (!state.isAdmin) return;
+        try {
+            const data = await qboFetch('/api/qbo/options');
+            if (!data.connected) return;
+            state.qboEmployees = data.employees || [];
+            state.qboVendors = data.vendors || [];
+            state.qboCustomers = data.customers || [];
+            state.qboJobs = data.jobs || [];
+            state.qboProjects = data.projects || [];
+        } catch { /* lists stay empty until QuickBooks is connected */ }
     }
 
     // --- TRADES ---
@@ -369,6 +485,13 @@ document.addEventListener("DOMContentLoaded", async () => {
             return;
         }
         state.currentUser = session.user;
+        state.accessToken = session.access_token;
+        const adminRes = await supabase.rpc('is_admin');
+        state.isAdmin = adminRes.data === true;
+        if (state.isAdmin) await loadQboLists();
+        const qboFlag = new URLSearchParams(window.location.search).get('qbo');
+        if (qboFlag === 'connected') showToast('QuickBooks connected.');
+        if (qboFlag === 'not-configured' || qboFlag === 'error') showToast('QuickBooks not connected', 'error');
 
         runWhenNavReady(() => {
             setupUserMenuAndAuth(supabase, state);

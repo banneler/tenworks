@@ -29,6 +29,12 @@ for (const a of AI) { const r = await post('/api/ai', { action: a }); ok([401,40
 for (const path of ['/api/integrations/status', '/api/integrations/calendar/events', '/api/integrations/calendar/calendars']) {
   const r = await fetch(BASE + path); ok([401,403].includes(r.status), `${path} unauth GET -> ${r.status}`);
 }
+for (const path of ['/api/qbo/status', '/api/qbo/options']) {
+  const r = await fetch(BASE + path); ok([401,403].includes(r.status), `${path} unauth GET -> ${r.status}`);
+}
+for (const path of ['/api/qbo/connect', '/api/qbo/disconnect', '/api/qbo/settings', '/api/qbo/mappings', '/api/qbo/sync']) {
+  const r = await post(path, {}); ok([401,403].includes(r.status), `${path} unauth POST -> ${r.status}`);
+}
 for (const path of ['/api/integrations/nylas/auth-url', '/api/integrations/nylas/disconnect', '/api/integrations/email/send']) {
   const r = await post(path, {}); ok([401,403].includes(r.status), `${path} unauth POST -> ${r.status}`);
 }

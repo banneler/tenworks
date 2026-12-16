@@ -122,6 +122,14 @@ export function approvedHoursForTask(entries, taskId) {
     )));
 }
 
+export function blockDirectHours(hoursToAdd, approvedEntryCount) {
+    if (!(Number(hoursToAdd) > 0)) return '';
+    if (Number(approvedEntryCount) > 0) {
+        return 'This task has approved time entries. Log those hours on Shop Floor instead of adding them here.';
+    }
+    return '';
+}
+
 export function runningTimer(entries, talentId) {
     return (entries || []).find((entry) => (
         String(entry.talent_id) === String(talentId)

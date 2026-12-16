@@ -1,7 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, hideGlobalLoader } from './shared_constants.js';
 import { groupLeaderTaskCards } from './mobile-tasks.js';
 import { crewMobileRole, latestRequestForAssignment, needsMoreTime, requestStatusLabel, TIME_REASON_CATEGORIES, validateTimeRequest } from './time-extension.js';
-import { canEditEntry, hoursForNeedMoreTime, runningTimer, todayTotal, validateManualHours } from './time-entries.js';
+import { blockDirectHours, canEditEntry, hoursForNeedMoreTime, runningTimer, todayTotal, validateManualHours } from './time-entries.js';
 import { ensurePushSubscription, notifyTimeRequest } from './push-client.js';
 
 console.log("Mobile JS starting...");
@@ -749,8 +749,9 @@ window.openLeaderUpdateModal = (taskId) => {
     document.getElementById('btn-save-modal').onclick = async () => {
         const status = document.getElementById('mobile-update-status').value;
         const hoursToAdd = parseFloat(document.getElementById('mobile-update-hours').value) || 0;
-        // TODO: this still adds straight onto actual_hours. It is not a time entry.
-        // Do not use it for hours that will also be approved from the time ledger.
+        const approvedCount = (state.timeEntries || []).filter((entry) => idsMatch(entry.task_id, task.id) && entry.status === 'approved').length;
+        const blocked = blockDirectHours(hoursToAdd, approvedCount);
+        if (blocked) { alert(blocked); return; }
         const newTotal = (task.actual_hours || 0) + hoursToAdd;
         
         const { error } = await supabase.from('project_tasks').update({ status, actual_hours: newTotal }).eq('id', taskId);
